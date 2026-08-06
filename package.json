@@ -42,7 +42,9 @@
   "homepage": "https://github.com/KEGustafsson/signalk-embedded-webapp-proxy#readme",
   "files": [
     "dist",
-    "public"
+    "public",
+    "doc",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=20.0.0"

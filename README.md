@@ -4,6 +4,12 @@ SignalK embedded webapp plugin that acts as a general reverse proxy, letting you
 
 Configure one or more applications (Portainer CE, Grafana, Node-RED, etc.). A selector UI lets you switch between them directly from the SignalK webapp panel.
 
+## Screenshots
+
+| App selector | Plugin configuration |
+| --- | --- |
+| ![Embedded webapp selector in the SignalK admin UI](doc/webui.jpg) | ![Plugin configuration form for an embedded app](doc/config.jpg) |
+
 ## Prerequisites
 
 - [SignalK server](https://github.com/SignalK/signalk-server) (v2.x or later)
