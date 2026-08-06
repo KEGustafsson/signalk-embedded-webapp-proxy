@@ -1,0 +1,13 @@
+# Normalize line endings to LF for text files, regardless of the checkout
+# platform's git config. Without this, Windows CI runners (core.autocrlf=true)
+# check out source files with CRLF, which then fails `prettier --check`
+# (default endOfLine: lf) even though the file content is unchanged.
+* text=auto eol=lf
+
+# Binary assets must never be line-ending-normalized.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff binary
+*.woff2 binary

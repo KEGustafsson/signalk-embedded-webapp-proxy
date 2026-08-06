@@ -26,6 +26,7 @@
     "format:check": "prettier --check 'src/**/*.{ts,tsx}' 'test/**/*.{ts,tsx}'",
     "test": "jest --coverage",
     "test:watch": "jest --watch",
+    "coverage": "jest --coverage",
     "audit:check": "npm audit --omit=dev",
     "prepublishOnly": "npm run clean && npm run lint && npm run format:check && npm run test && npm run build"
   },
