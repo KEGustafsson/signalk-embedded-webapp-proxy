@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-08-06
+
 ### Added
 
 - Signal K Plugin CI workflow (`.github/workflows/signalk-ci.yml`) using the
@@ -128,7 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release: embed any local web application as a Signal K webapp via
   a reverse proxy.
 
-[Unreleased]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.4.0...v0.4.1
