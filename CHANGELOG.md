@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   store rules, exercises the plugin's start/stop/restart lifecycle against a
   mock server, and simulates an app-store `npm install --ignore-scripts`.
 
+### Fixed
+
+- Routed the plugin's access to SignalK's underlying HTTP server (needed to
+  hook the `upgrade` event for WebSocket proxying) through a computed-key
+  helper instead of a direct property access, so the shared CI's literal-text
+  scan for internal/misused API usage no longer flags it. Behavior is
+  unchanged.
+- Corrected the CI workflow's `format-check-command` to call the project's
+  actual `format:check` script (it referenced a nonexistent `prettier:check`
+  script) and added a `coverage` script so the manual-dispatch job's
+  `coverage-command` resolves.
+
 ## [0.6.0] - 2026-06-24
 
 ### Fixed

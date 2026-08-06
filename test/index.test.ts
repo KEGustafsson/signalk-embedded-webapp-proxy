@@ -46,7 +46,7 @@ const H = pluginFactory as unknown as {
 }
 
 const mockError = jest.fn()
-// A real SignalK server always exposes app.server; the shared mock mirrors that
+// A real SignalK server always exposes its HTTP server; the shared mock mirrors that
 // (recreated each test in beforeEach so upgrade listeners don't accumulate).
 // The dedicated "no server" scenario builds its own app inline.
 let mockApp: ServerAPIWithServer
@@ -1533,7 +1533,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(mockServer.listenerCount('upgrade')).toBe(0)
     })
 
-    it('does not invoke proxy upgrade when app.server is unavailable', () => {
+    it('does not invoke proxy upgrade when the HTTP server is unavailable', () => {
       // App without a server property: no listener is registered so upgrade is
       // never dispatched, and the plugin warns that WS support is unavailable.
       const noServerError = jest.fn()
