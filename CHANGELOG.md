@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   actual `format:check` script (it referenced a nonexistent `prettier:check`
   script) and added a `coverage` script so the manual-dispatch job's
   `coverage-command` resolves.
+- Added `.gitattributes` to force LF line endings for source files. Without
+  it, Windows CI runners checked files out with CRLF, which made every file
+  fail `prettier --check` even though nothing had actually changed.
 
 ## [0.6.0] - 2026-06-24
 
