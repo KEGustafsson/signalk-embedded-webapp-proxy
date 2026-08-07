@@ -6,7 +6,11 @@
   "types": "dist/index.d.ts",
   "signalk": {
     "appIcon": "./icons/icon-72x72.png",
-    "displayName": "Embedded Webapp Proxy"
+    "displayName": "Embedded Webapp Proxy",
+    "screenshots": [
+      "./doc/webui.jpg",
+      "./doc/config.jpg"
+    ]
   },
   "keywords": [
     "signalk-node-server-plugin",
