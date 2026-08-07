@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-08-07
+
+### Added
+
+- Screenshots section in README.md showing the app selector and plugin
+  config UI.
+- `signalk.screenshots` metadata in `package.json` referencing the `doc/`
+  screenshots so they show up in the Signal K AppStore listing.
+
+### Documentation
+
+- Included `doc/` and `CHANGELOG.md` in the npm package's `files` list so
+  they're shipped in the published tarball.
+
 ## [0.7.0] - 2026-08-06
 
 ### Added
