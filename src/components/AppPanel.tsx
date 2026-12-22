@@ -3,7 +3,7 @@ import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
 import { appKey, appRef, loadEntries, saveEntries, type AppEntry, type AppInfo } from './api'
 import { useApps, useOpenApp } from './apps'
-import { Home } from './Home'
+import { ClosedMessage, Home } from './Home'
 import { Icon } from './icons'
 import { useFullScreen, usePanelHeight } from './layout'
 import { readApp, SETUP, useNavigation } from './navigation'
@@ -136,15 +136,24 @@ const AppPanel: React.FC = () => {
     content = <Setup load={loadEntries} save={save} onClose={() => open(null)} />
   } else if (apps.length === 0) {
     content = (
-      <Note title="Add your first app">
-        <p>
-          Bring the other apps on your boat into Signal K, such as Grafana, Node-RED or Portainer,
-          and switch between them here.
-        </p>
-        <button type="button" className="ewp-button ewp-primary" onClick={() => open(SETUP)}>
-          Add an app
-        </button>
-      </Note>
+      <>
+        {closed !== null && <ClosedMessage name={closed} />}
+        <Note title="Add your first app">
+          <p>
+            Bring the other apps on your boat into Signal K, such as Grafana, Node-RED or Portainer,
+            and switch between them here.
+          </p>
+          <button type="button" className="ewp-button ewp-primary" onClick={() => open(SETUP)}>
+            Add an app
+          </button>
+          {fullScreen.active && (
+            <button type="button" className="ewp-button" onClick={fullScreen.toggle}>
+              <Icon name="exitFullScreen" />
+              Exit full screen
+            </button>
+          )}
+        </Note>
+      </>
     )
   } else if (!current) {
     content = (

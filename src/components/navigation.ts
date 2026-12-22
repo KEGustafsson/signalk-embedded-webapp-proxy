@@ -8,7 +8,7 @@ import React from 'react'
 
 const PARAM = 'app'
 
-/** Shown in place of an app. No app can have this key: they start with a letter or digit. */
+/** Shown in place of an app. No app can have this key (see appKey). */
 export const SETUP = '_setup'
 
 function splitHash(): { path: string; params: URLSearchParams } {
