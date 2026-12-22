@@ -528,6 +528,11 @@ describe('with room for two apps', () => {
     expect(screen.getByRole('heading', { name: 'Show beside Grafana' })).toBeInTheDocument()
     toggle()
     expect(screen.queryByRole('heading', { name: /Show beside/ })).not.toBeInTheDocument()
+
+    toggle()
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    fireEvent.click(tile('Grafana'))
+    expect(screen.queryByRole('heading', { name: /Show beside/ })).not.toBeInTheDocument()
   })
 
   it('replaces the first app, or lets the two trade places', () => {

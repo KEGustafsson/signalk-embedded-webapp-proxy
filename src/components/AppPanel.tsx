@@ -103,13 +103,13 @@ const AppPanel: React.FC = () => {
   }, [status])
 
   React.useEffect(() => {
+    setChoosing(false)
     if (runningKey === undefined) return
     const shown = runningBeside ? [runningKey, runningBeside] : [runningKey]
     setRunning((keys) =>
       [...shown, ...keys.filter((key) => !shown.includes(key))].slice(0, MAX_RUNNING_APPS),
     )
     setBarShown(false)
-    setChoosing(false)
   }, [runningKey, runningBeside])
 
   React.useEffect(() => {
