@@ -6,8 +6,15 @@ import { Socket } from 'net'
 import { Readable } from 'stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
-import { NOT_STARTED_ANSWER, sendError, unknownAppAnswer, unreachableAnswer } from './error-page'
+import {
+  NOT_STARTED_ANSWER,
+  sendError,
+  unknownAppAnswer,
+  unreachableAnswer,
+  unusablePageAnswer,
+} from './error-page'
 import { fetchIcon, findApps, inspectAddress, type AppIcon } from './inspect'
+import { MAX_APPS } from './shared/setup'
 import { classifyError, createStatusChecker, type AppStatus } from './reachability'
 
 interface ServerAPIWithServer extends ServerAPI {
@@ -79,7 +86,7 @@ const HOP_BY_HOP_HEADERS = new Set([
 ])
 
 // Maximum number of apps accepted from configuration.
-const MAX_APP_SLOTS = 16
+const MAX_APP_SLOTS = MAX_APPS
 
 // Cap the in-memory buffer used when injecting the path-rewrite script into
 // HTML responses.  Anything larger streams through unmodified to avoid OOM
@@ -102,6 +109,8 @@ const CONNECT_TIMEOUT_MS = 10_000
 // While an app is down, its error page and its open tabs keep asking for it.
 // Repeating the same message for each request would flood the server log.
 const ERROR_LOG_INTERVAL_MS = 60_000
+// Different messages remembered per app for that purpose.
+const MAX_REMEMBERED_ERRORS = 20
 
 // Opening tag of the injected rewrite <script>. Shared between buildRewriteScript
 // (which emits it) and the response path (which splices a per-response nonce in
@@ -571,17 +580,26 @@ function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
   socket.once('close', cancel)
 }
 
-/** Wrap a log function so that it drops a message that keeps repeating. */
+/** Wrap a log function so that it drops messages that keep repeating. */
 function skipRepeats(log: (message: string) => void): (message: string) => void {
-  let last = ''
-  let loggedAt = 0
+  const loggedAt = new Map<string, number>()
   return (message) => {
     const now = Date.now()
-    if (message === last && now - loggedAt < ERROR_LOG_INTERVAL_MS) return
-    last = message
-    loggedAt = now
+    if (now - (loggedAt.get(message) ?? -Infinity) < ERROR_LOG_INTERVAL_MS) return
+    loggedAt.delete(message) // so that the map stays ordered, oldest first
+    if (loggedAt.size >= MAX_REMEMBERED_ERRORS) loggedAt.delete(loggedAt.keys().next().value!)
+    loggedAt.set(message, now)
     log(message)
   }
+}
+
+/**
+ * Tells apps apart by where they lead. Index and path do not: after a change
+ * of the settings, both can belong to another app.
+ */
+function appIdentity(appConfig: AppConfig): string {
+  const address = appConfig.localPath || buildTarget(appConfig)
+  return createHash('sha256').update(address).digest('hex').slice(0, 12)
 }
 
 /**
@@ -591,8 +609,7 @@ function skipRepeats(log: (message: string) => void): (message: string) => void 
 function iconOf(appConfig: AppConfig, index: number): { icon?: string } {
   if (appConfig.icon) return { icon: appConfig.icon }
   if (appConfig.localPath) return {}
-  const version = createHash('sha256').update(buildTarget(appConfig)).digest('hex').slice(0, 12)
-  return { icon: `${PLUGIN_PATH_PREFIX}/apps/${String(index)}/icon?v=${version}` }
+  return { icon: `${PLUGIN_PATH_PREFIX}/apps/${String(index)}/icon?v=${appIdentity(appConfig)}` }
 }
 
 /**
@@ -1117,9 +1134,11 @@ function rewriteHtmlResponse(
     proxyPathPrefix: string
     appBasePath: string
     logError: (msg: string) => void
+    /** Answer in place of the page. */
+    refuse: (status: number, error: string) => void
   },
 ): void {
-  const { rewriteScript, proxyPathPrefix, appBasePath, logError } = opts
+  const { rewriteScript, proxyPathPrefix, appBasePath, logError, refuse } = opts
   const status = proxyRes.statusCode ?? 200
 
   // Only UTF-8 (and ASCII, its subset) can be safely decoded then re-encoded as
@@ -1190,15 +1209,9 @@ function rewriteHtmlResponse(
     } catch {
       // already destroyed
     }
-    if (!res.headersSent) {
-      try {
-        res.writeHead(statusCode, { 'Content-Type': 'text/plain' })
-      } catch {
-        // headers raced to "sent"
-      }
-    }
     try {
-      res.end(body)
+      if (res.headersSent) res.end()
+      else refuse(statusCode, body)
     } catch {
       // already ended
     }
@@ -1424,11 +1437,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 applyForwardedHeaders(proxyReq, req, defaultProto)
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
-              proxyRes(
-                proxyRes: IncomingMessage,
-                _req: IncomingMessage,
-                res: ServerResponse,
-              ): void {
+              proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {
@@ -1473,6 +1482,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                       proxyPathPrefix,
                       appBasePath: appConfig.path,
                       logError: (msg) => app.error(msg),
+                      refuse: (status, error) =>
+                        sendError(req, res, unusablePageAnswer(appConfig.name, status, error)),
                     })
                     return
                   }
@@ -1491,11 +1502,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   return
                 }
                 const reason = timedOutRequests.has(req) ? 'timeout' : classifyError(err)
-                sendError(
-                  req,
-                  res,
-                  unreachableAnswer(appConfig.name, buildTarget(appConfig), reason, err.message),
-                )
+                sendError(req, res, unreachableAnswer(appConfig.name, reason))
               },
             },
           })
@@ -1577,11 +1584,15 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       currentApps = nextApps
       proxies = nextProxies
       checkStatus = createStatusChecker(
-        // With a slash at the end, like the address the panel opens.
-        nextApps.map((a) =>
-          a?.localPath
-            ? 'local'
-            : a && { url: `${buildTarget(a)}/`, allowSelfSigned: a.allowSelfSigned },
+        nextApps.map(
+          (a) =>
+            a && {
+              id: appIdentity(a),
+              // Exactly one slash at the end, like the address the panel opens.
+              url: `${buildTarget(a).replace(/\/+$/, '')}/`,
+              allowSelfSigned: a.allowSelfSigned,
+              isLocal: a.localPath !== '',
+            },
         ),
       )
       icons.clear()
@@ -1614,6 +1625,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             : [
                 {
                   index: i,
+                  id: appIdentity(a),
                   name: a.name,
                   ...(a.appPath ? { appPath: a.appPath } : {}),
                   ...(a.localPath ? { localPath: a.localPath } : {}),

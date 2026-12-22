@@ -4,11 +4,13 @@ import { AppFrame } from './AppFrame'
 import {
   appKey,
   fetchApps,
+  fetchAppsAfterSaving,
   loadEntries,
   NotAllowedError,
   saveEntries,
   type AppEntry,
   type AppInfo,
+  type AppStatus,
 } from './api'
 import { Home } from './Home'
 import { AppBadge, Icon } from './icons'
@@ -37,6 +39,11 @@ const Note: React.FC<{ title: string; children: React.ReactNode; alert?: boolean
     {children}
   </div>
 )
+
+function sameIds(apps: AppInfo[], status: Map<string, AppStatus>): boolean {
+  const ids = new Set(apps.map((app) => app.id))
+  return ids.size === status.size && Array.from(ids).every((id) => status.has(id))
+}
 
 const AppPanel: React.FC = () => {
   const root = React.useRef<HTMLDivElement>(null)
@@ -84,6 +91,16 @@ const AppPanel: React.FC = () => {
   const runningBeside = beside && appKey(beside)
   const settingUp = currentKey === SETUP
   const status = useStatus(apps.length > 0 && !current && !settingUp)
+
+  React.useEffect(() => {
+    // The settings were changed elsewhere, so the list on screen is outdated.
+    const outdated = status.size > 0 && !sameIds(apps, status)
+    if (!outdated) return
+    const controller = new AbortController()
+    fetchApps(controller.signal).then(setApps, () => undefined)
+    return () => controller.abort()
+    // Only a new status can tell. Checking after each new list could go on forever.
+  }, [status])
 
   React.useEffect(() => {
     if (runningKey === undefined) return
@@ -149,7 +166,7 @@ const AppPanel: React.FC = () => {
 
   const save = async (entries: AppEntry[]): Promise<void> => {
     await saveEntries(entries)
-    setApps(await fetchApps(new AbortController().signal))
+    setApps(await fetchAppsAfterSaving(entries))
   }
 
   let content: React.ReactNode = null
@@ -270,7 +287,8 @@ const AppPanel: React.FC = () => {
             const key = appKey(app)
             return (
               <AppFrame
-                key={key}
+                // Another app at the same address starts afresh.
+                key={`${key} ${app.id}`}
                 app={app}
                 area={areaOf(app)}
                 frameRef={(frame) => {

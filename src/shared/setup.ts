@@ -1,5 +1,8 @@
 import type { FailureReason } from './failure'
 
+/** The plugin ignores any further apps, so that a broken configuration cannot use up all memory. */
+export const MAX_APPS = 16
+
 /** Settings worked out for an app, ready to be saved. */
 export type FoundApp = {
   name: string

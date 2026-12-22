@@ -8,10 +8,10 @@ const PLUGIN = '/plugins/signalk-embedded-webapp-proxy'
 const START = '#/e/signalk_embedded_webapp_proxy'
 
 const APPS: AppInfo[] = [
-  { index: 0, name: 'Grafana', appPath: 'grafana' },
-  { index: 1, name: 'Portainer', appPath: 'portainer' },
-  { index: 2, name: 'Node-RED' },
-  { index: 3, name: 'Freeboard', appPath: 'freeboard' },
+  { index: 0, id: 'id0', name: 'Grafana', appPath: 'grafana' },
+  { index: 1, id: 'id1', name: 'Portainer', appPath: 'portainer' },
+  { index: 2, id: 'id2', name: 'Node-RED' },
+  { index: 3, id: 'id3', name: 'Freeboard', appPath: 'freeboard' },
 ]
 
 let status: AppStatus[]
@@ -121,9 +121,9 @@ describe('before there is anything to show', () => {
 describe('the list of apps', () => {
   it('shows every app with its status in words', async () => {
     status = [
-      { index: 0, online: true },
-      { index: 1, online: false, reason: 'refused' },
-      { index: 2, online: false, reason: 'certificate' },
+      { index: 0, id: 'id0', online: true },
+      { index: 1, id: 'id1', online: false, reason: 'refused' },
+      { index: 2, id: 'id2', online: false, reason: 'certificate' },
     ]
     await renderPanel()
     await waitFor(() => expect(tile('Grafana')).toHaveTextContent('Ready'))
@@ -135,10 +135,10 @@ describe('the list of apps', () => {
   it('keeps the status up to date', async () => {
     jest.useFakeTimers()
     try {
-      status = [{ index: 0, online: false, reason: 'refused' }]
+      status = [{ index: 0, id: 'id0', online: false, reason: 'refused' }]
       await renderPanel()
       await waitFor(() => expect(tile('Grafana')).toHaveTextContent('Not running'))
-      status = [{ index: 0, online: true }]
+      status = [{ index: 0, id: 'id0', online: true }]
       await act(() => jest.advanceTimersByTimeAsync(15_000))
       expect(tile('Grafana')).toHaveTextContent('Ready')
     } finally {
@@ -147,12 +147,26 @@ describe('the list of apps', () => {
   })
 
   it('remembers the status while an app is open', async () => {
-    status = [{ index: 0, online: true }]
+    status = [{ index: 0, id: 'id0', online: true }]
     await renderPanel()
     await waitFor(() => expect(tile('Grafana')).toHaveTextContent('Ready'))
     fireEvent.click(tile('Grafana'))
     fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
     expect(tile('Grafana')).toHaveTextContent('Ready')
+  })
+
+  it('notices when the apps were changed elsewhere', async () => {
+    status = APPS.map(({ index, id }) => ({ index, id, online: true }))
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    const frame = screen.getByTitle('Grafana')
+
+    // The same place in the list, and the same path, now lead somewhere else.
+    serve([{ ...APPS[0]!, id: 'other', name: 'InfluxDB' }, ...APPS.slice(1)])
+    status = [{ index: 0, id: 'other', online: true }, ...status.slice(1)]
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    await waitFor(() => expect(tile('InfluxDB')).toHaveTextContent('Ready'))
+    expect(frame).not.toBeInTheDocument()
   })
 
   it('opens an app with one tap', async () => {
@@ -417,6 +431,33 @@ describe('full screen', () => {
     expect(tabs()).toBeInTheDocument()
   })
 
+  it('is left again if the browser grants it too late', async () => {
+    let grant: () => void = () => undefined
+    const exit = jest.fn().mockResolvedValue(undefined)
+    let element: Element | null = null
+    Object.assign(HTMLElement.prototype, {
+      requestFullscreen: () => new Promise<void>((resolve) => (grant = resolve)),
+    })
+    Object.assign(document, { exitFullscreen: exit })
+    Object.defineProperty(document, 'fullscreenElement', { get: () => element, configurable: true })
+    try {
+      enter()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(exit).not.toHaveBeenCalled()
+      element = document.body
+      await act(async () => {
+        grant()
+        await Promise.resolve()
+      })
+      expect(exit).toHaveBeenCalledTimes(1)
+      expect(tabs()).toBeInTheDocument()
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+      Reflect.deleteProperty(document, 'exitFullscreen')
+      Reflect.deleteProperty(document, 'fullscreenElement')
+    }
+  })
+
   it('uses the whole screen where the browser allows it', () => {
     const request = jest.fn().mockResolvedValue(undefined)
     const exit = jest.fn().mockResolvedValue(undefined)
@@ -569,7 +610,7 @@ describe('night colours', () => {
 })
 
 it('shows the letter of an app until its icon has loaded', async () => {
-  await renderPanel([{ index: 0, name: 'grafana', icon: '/icon.png' }, APPS[1]!])
+  await renderPanel([{ index: 0, id: 'id0', name: 'grafana', icon: '/icon.png' }, APPS[1]!])
   const badge = tile('grafana').querySelector('.ewp-badge')!
   expect(badge).toHaveTextContent('G')
   fireEvent.load(badge.querySelector('img')!)

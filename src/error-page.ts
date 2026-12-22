@@ -14,17 +14,13 @@ export interface ErrorAnswer {
   title: string
   message: string
   advice: string[]
-  /** Technical information for whoever maintains the system. */
-  detail?: string
 }
 
-/** The answer for an app that is set up but cannot be reached. */
-export function unreachableAnswer(
-  name: string,
-  address: string,
-  reason: FailureReason,
-  detail: string,
-): ErrorAnswer {
+/**
+ * The answer for an app that is set up but cannot be reached. It leaves out the
+ * app's address and the exact error: those are for the server log.
+ */
+export function unreachableAnswer(name: string, reason: FailureReason): ErrorAnswer {
   const { message, advice } = FAILURE_TEXT[reason]
   return {
     status: 502,
@@ -33,7 +29,21 @@ export function unreachableAnswer(
     title: `${name} is not available right now`,
     message,
     advice,
-    detail: `${address}: ${detail}`,
+  }
+}
+
+/** The answer for a page that was received, but could not be adjusted for the proxy. */
+export function unusablePageAnswer(name: string, status: number, error: string): ErrorAnswer {
+  return {
+    status,
+    code: 'unusable-page',
+    error,
+    title: `${name} cannot be shown right now`,
+    message: 'The app answered, but its page could not be prepared for showing it here.',
+    advice: [
+      'Wait a moment. The page is tried again by itself.',
+      'If this stays, turn off “Adjust the app’s links” in its settings.',
+    ],
   }
 }
 
@@ -64,11 +74,15 @@ export function unknownAppAnswer(appId: string): ErrorAnswer {
 /**
  * True when a person is about to look at the answer. An app's own background
  * requests must keep getting JSON.
+ *
+ * Browsers describe a request with Sec-Fetch-Dest only on https and localhost.
+ * Elsewhere, Upgrade-Insecure-Requests tells page loads from background requests.
  */
 export function isPageLoad(req: IncomingMessage): boolean {
   if (req.method !== 'GET' || !String(req.headers?.accept ?? '').includes('text/html')) return false
   const destination = req.headers['sec-fetch-dest']
-  return destination === undefined || ['document', 'iframe', 'frame'].includes(String(destination))
+  if (destination === undefined) return req.headers['upgrade-insecure-requests'] === '1'
+  return ['document', 'iframe', 'frame'].includes(String(destination))
 }
 
 function escapeHtml(text: string): string {
@@ -88,30 +102,30 @@ button{font:inherit;font-weight:600;min-height:44px;padding:0 20px;border:0;bord
 background:#0b4fae;color:#fff;cursor:pointer}
 button:focus-visible{outline:3px solid #7fb2ff;outline-offset:2px}
 #state{display:inline-block;margin-left:12px;color:#51606f}
-details{margin-top:24px;color:#51606f;font-size:14px}
-summary{cursor:pointer;min-height:24px}
-code{display:block;margin-top:8px;overflow-wrap:anywhere}
 body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
-.night button{background:#7fb2ff;color:#0b1a2b}.night #state,.night details{color:#8b9aa9}
+.night button{background:#7fb2ff;color:#0b1a2b}.night #state{color:#8b9aa9}
 `
 
-// Reloads the page once this plugin no longer answers with an error, so
-// nobody has to keep trying while an app starts up.
+// Checks run in the background until this plugin answers with something else
+// than the error on the page: the app itself, or another error to explain. A
+// check that gets no answer is given up, so that it cannot block later ones.
 const PAGE_SCRIPT = `
 (function(){
-var button=document.getElementById('retry'),state=document.getElementById('state'),busy=false;
+var button=document.getElementById('retry'),state=document.getElementById('state'),running=null;
 // Same colours as the panel around it, or as the device when opened on its own.
 function night(){
 try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catch(e){}
 return matchMedia('(prefers-color-scheme:dark)').matches}
 document.body.classList.toggle('night',night());
 function check(byHand){
-if(busy)return;busy=true;
+if(running){if(!byHand)return;running.abort()}
+var self=running=new AbortController(),timer=setTimeout(function(){self.abort()},30000);
 if(byHand)state.textContent='Checking\\u2026';
-fetch(location.href,{cache:'no-store',redirect:'manual'}).then(function(r){
-if(!r.headers.get('${ERROR_HEADER}')){location.reload();return}
+fetch(location.href,{cache:'no-store',redirect:'manual',signal:self.signal}).then(function(r){
+if(r.headers.get('${ERROR_HEADER}')!==document.body.getAttribute('data-code')){location.reload();return}
 if(byHand)state.textContent='Still not available';
-}).catch(function(){if(byHand)state.textContent='No connection to Signal K'}).then(function(){busy=false});
+}).catch(function(){if(byHand&&running===self)state.textContent='No answer yet'}).then(function(){
+clearTimeout(timer);if(running===self)running=null});
 }
 button.addEventListener('click',function(){check(true)});
 setInterval(function(){if(!document.hidden)check(false)},5000);
@@ -120,16 +134,13 @@ setInterval(function(){if(!document.hidden)check(false)},5000);
 
 function renderPage(answer: ErrorAnswer, nonce: string): string {
   const advice = answer.advice.map((line) => `<li>${escapeHtml(line)}</li>`).join('')
-  const detail = answer.detail
-    ? `<details><summary>Technical details</summary><code>${escapeHtml(answer.detail)}</code></details>`
-    : ''
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
-    `<body><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
+    `<body data-code="${escapeHtml(answer.code)}"><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
     `<ul>${advice}</ul><button id="retry" type="button">Try again</button>` +
-    `<span id="state" role="status"></span>${detail}</main>` +
+    `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`
   )
 }

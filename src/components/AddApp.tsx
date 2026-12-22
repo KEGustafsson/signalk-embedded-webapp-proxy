@@ -61,6 +61,16 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
     }
   }
 
+  const addUnchecked = (): void => {
+    const typed = address.trim().replace(/^:?(?=\d+$)/, '127.0.0.1:')
+    const url = typed.includes('://') ? typed : `http://${typed}`
+    try {
+      add({ name: new URL(url).hostname, url, rewritePaths: true })
+    } catch {
+      setProblem('invalid')
+    }
+  }
+
   const list = (found: Found, nothing: string): React.ReactNode => {
     if (found === 'searching') return <p role="status">Searching…</p>
     if (found === 'failed') return <p>The search did not work. Reload the page to try again.</p>
@@ -130,11 +140,7 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
               type="button"
               className="ewp-button"
               disabled={busy || checking}
-              onClick={() => {
-                const typed = address.trim().replace(/^:?(?=\d+$)/, '127.0.0.1:')
-                const url = typed.includes('://') ? typed : `http://${typed}`
-                add({ name: new URL(url).hostname, url, rewritePaths: true })
-              }}
+              onClick={addUnchecked}
             >
               Add it anyway
             </button>
