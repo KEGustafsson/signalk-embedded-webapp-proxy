@@ -3,7 +3,12 @@ import type { AppEntry } from './api'
 const MAX_LENGTH = 64
 
 export function isAppPathTaken(path: string, others: AppEntry[]): boolean {
-  return others.some((other) => other.appPath?.trim().toLowerCase() === path.toLowerCase())
+  return others.some(
+    (other) =>
+      String(other.appPath ?? '')
+        .trim()
+        .toLowerCase() === path.toLowerCase(),
+  )
 }
 
 /** A short link name for an app, so its address survives changes to the list. */
