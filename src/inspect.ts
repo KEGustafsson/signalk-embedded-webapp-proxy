@@ -34,8 +34,6 @@ export interface Page {
 interface FetchOptions {
   allowSelfSigned: boolean
   maxBytes: number
-  /** Decides whether a redirect to this host may be followed. */
-  isAllowedHost: (host: string) => boolean
   timeoutMs?: number
 }
 
@@ -76,7 +74,10 @@ function requestOnce(url: URL, options: FetchOptions): Promise<Page & { location
   })
 }
 
-/** Fetch a page and follow its redirects, but never to a host that is not allowed. */
+/**
+ * Fetch a page and follow its redirects on the same host. An app must not be
+ * able to send this server anywhere else.
+ */
 export async function fetchPage(start: URL, options: FetchOptions): Promise<Page> {
   let url = start
   for (let hop = 0; ; hop++) {
@@ -87,7 +88,7 @@ export async function fetchPage(start: URL, options: FetchOptions): Promise<Page
       !next ||
       hop >= MAX_REDIRECTS ||
       !/^https?:$/.test(next.protocol) ||
-      !options.isAllowedHost(next.hostname)
+      next.hostname !== start.hostname
     ) {
       return page
     }
@@ -178,7 +179,6 @@ export async function inspectAddress(
         const page = await fetchPage(url, {
           allowSelfSigned,
           maxBytes: MAX_PAGE_BYTES,
-          isAllowedHost,
           ...(timeoutMs === undefined ? {} : { timeoutMs }),
         })
         if (page.status === 404) {
@@ -236,17 +236,12 @@ export interface AppIcon {
   body: Buffer
 }
 
-export async function fetchIcon(
-  url: string,
-  allowSelfSigned: boolean,
-  isAllowedHost: (host: string) => boolean,
-): Promise<AppIcon | null> {
+export async function fetchIcon(url: string, allowSelfSigned: boolean): Promise<AppIcon | null> {
   try {
-    const options = { allowSelfSigned, isAllowedHost }
-    const page = await fetchPage(new URL(url), { ...options, maxBytes: MAX_PAGE_BYTES })
+    const page = await fetchPage(new URL(url), { allowSelfSigned, maxBytes: MAX_PAGE_BYTES })
     const iconUrl = findIconUrl(page.body.toString('utf-8'), page.url)
-    if (!/^https?:$/.test(iconUrl.protocol) || !isAllowedHost(iconUrl.hostname)) return null
-    const icon = await fetchPage(iconUrl, { ...options, maxBytes: MAX_ICON_BYTES })
+    if (!/^https?:$/.test(iconUrl.protocol) || iconUrl.hostname !== page.url.hostname) return null
+    const icon = await fetchPage(iconUrl, { allowSelfSigned, maxBytes: MAX_ICON_BYTES })
     const usable =
       icon.status === 200 &&
       icon.contentType.startsWith('image/') &&

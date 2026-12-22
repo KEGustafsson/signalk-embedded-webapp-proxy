@@ -39,7 +39,7 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
 
   const save = async (): Promise<void> => {
     setProblem(null)
-    if (isSignalK || draft.url === entry.url) {
+    if (draft.url === entry.url) {
       onSave(complete())
       return
     }
