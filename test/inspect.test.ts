@@ -1,6 +1,9 @@
 import type { AddressInfo } from 'net'
-import * as http from 'http'
+import { EventEmitter } from 'events'
+import http from 'http'
+import https from 'https'
 import {
+  isOwnNetwork,
   fetchIcon,
   findApps,
   findIconUrl,
@@ -23,6 +26,21 @@ describe('readAddress', () => {
   ])('reads "%s"', (typed, addresses) => {
     expect(readAddress(typed)).toEqual(addresses)
   })
+})
+
+describe('isOwnNetwork', () => {
+  it.each(['localhost', 'nas', 'nas.local', '127.0.0.1', '10.1.2.3', '172.20.0.5', '192.168.1.5'])(
+    'is true for %s',
+    (host) => expect(isOwnNetwork(host)).toBe(true),
+  )
+  it.each([
+    'example.com',
+    '8.8.8.8',
+    '172.32.0.1',
+    '192.169.1.1',
+    '10.example.com',
+    'local.example',
+  ])('is false for %s', (host) => expect(isOwnNetwork(host)).toBe(false))
 })
 
 describe('reading a page', () => {
@@ -162,6 +180,57 @@ describe('with a running app', () => {
 
     it('has none for an app that is not running', async () => {
       await expect(fetchIcon('http://127.0.0.1:1/', false, anyHost)).resolves.toBeNull()
+    })
+  })
+})
+
+describe('certificates that cannot be verified', () => {
+  // Behaves like an app with a self-signed certificate.
+  beforeEach(() => {
+    jest.spyOn(https, 'get').mockImplementation(((
+      _url: URL,
+      options: https.RequestOptions,
+      onResponse: (response: unknown) => void,
+    ) => {
+      const request = new EventEmitter()
+      setImmediate(() => {
+        if (options.rejectUnauthorized !== false) {
+          request.emit('error', Object.assign(new Error(), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }))
+          return
+        }
+        const response = Object.assign(new EventEmitter(), {
+          statusCode: 200,
+          headers: { 'content-type': 'text/html' },
+          destroy: jest.fn(),
+        })
+        onResponse(response)
+        response.emit('data', Buffer.from('<title>NAS</title>'))
+        response.emit('end')
+      })
+      return request
+    }) as unknown as typeof https.get)
+  })
+  afterEach(() => jest.restoreAllMocks())
+
+  it('are trusted on the own network', async () => {
+    await expect(inspectAddress('192.168.1.5:9443', anyHost)).resolves.toEqual({
+      ok: true,
+      app: {
+        name: 'NAS',
+        url: 'https://192.168.1.5:9443/',
+        allowSelfSigned: true,
+        rewritePaths: true,
+      },
+    })
+  })
+
+  it('are left to the user for any other address', async () => {
+    jest.spyOn(http, 'get').mockImplementation(() => {
+      throw Object.assign(new Error(), { code: 'ECONNREFUSED' })
+    })
+    await expect(inspectAddress('app.example.com:9443', anyHost)).resolves.toEqual({
+      ok: false,
+      reason: 'certificate',
     })
   })
 })
