@@ -1,0 +1,151 @@
+import type { Plugin, ServerAPI } from '@signalk/server-api'
+import express from 'express'
+import * as http from 'http'
+import type { AddressInfo } from 'net'
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const pluginFactory = require('../src/index') as (app: ServerAPI) => Plugin
+
+const PLUGIN = '/plugins/signalk-embedded-webapp-proxy'
+
+/** The plugin's routes on a real HTTP server, with a real app behind them. */
+describe('routes', () => {
+  const logged = jest.fn()
+  const servers: http.Server[] = []
+  let plugin: Plugin
+  let base: string
+  let appUrl: string
+  let iconRequests: number
+
+  const listen = async (handler: http.RequestListener): Promise<string> => {
+    const server = http.createServer(handler)
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+
+  const post = async (path: string, body: unknown): Promise<unknown> => {
+    const response = await fetch(`${base}${PLUGIN}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return response.json()
+  }
+
+  const readApps = async (): Promise<Record<string, unknown>[]> =>
+    (await fetch(`${base}${PLUGIN}/apps`)).json() as Promise<Record<string, unknown>[]>
+
+  beforeAll(async () => {
+    appUrl = await listen((req, res) => {
+      if (req.url === '/icon.svg') {
+        iconRequests++
+        res.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg/>')
+        return
+      }
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<title>Grafana</title><link rel="icon" href="/icon.svg">')
+    })
+    plugin = pluginFactory({ error: logged, server: new http.Server() } as unknown as ServerAPI)
+    const router = express.Router()
+    plugin.registerWithRouter!(router)
+    const signalK = express()
+    signalK.use(express.json())
+    signalK.use(PLUGIN, router)
+    base = await listen(signalK)
+  })
+
+  beforeEach(() => {
+    iconRequests = 0
+    logged.mockClear()
+  })
+  afterEach(() => void plugin.stop())
+  afterAll(() => {
+    for (const server of servers) server.close()
+  })
+
+  const start = (...apps: object[]): void => void plugin.start({ apps }, jest.fn())
+
+  it('works out the settings of an app from its address', async () => {
+    await expect(post('/inspect', { address: appUrl })).resolves.toMatchObject({
+      ok: true,
+      app: { name: 'Grafana', url: `${appUrl}/` },
+    })
+  })
+
+  it.each([
+    {},
+    { address: 5 },
+    { address: 'http://169.254.169.254/' },
+    { address: 'a'.repeat(3000) },
+  ])('refuses what is not the address of an app', async (body) => {
+    await expect(post('/inspect', body)).resolves.toEqual({ ok: false, reason: 'invalid' })
+  })
+
+  it('searches this device', async () => {
+    expect(Array.isArray(await post('/find', {}))).toBe(true)
+  })
+
+  it("serves an app's icon, asks for it once, and lets it run no scripts", async () => {
+    start({ name: 'Grafana', url: appUrl })
+    const [app] = await readApps()
+    for (let i = 0; i < 2; i++) {
+      const icon = await fetch(`${base}${String(app!['icon'])}`)
+      expect(icon.headers.get('content-type')).toBe('image/svg+xml')
+      expect(icon.headers.get('content-security-policy')).toContain('sandbox')
+      await expect(icon.text()).resolves.toBe('<svg/>')
+    }
+    expect(iconRequests).toBe(1)
+  })
+
+  it('changes the icon address when another app takes the position', async () => {
+    start({ name: 'A', url: 'http://127.0.0.1:1' })
+    const before = (await readApps())[0]!['icon']
+    start({ name: 'B', url: 'http://127.0.0.1:2' })
+    expect((await readApps())[0]!['icon']).not.toBe(before)
+  })
+
+  it('has no icon for an unknown app or one that is not running', async () => {
+    start({ name: 'A', url: 'http://127.0.0.1:1' })
+    expect((await fetch(`${base}${PLUGIN}/apps/7/icon`)).status).toBe(404)
+    expect((await fetch(`${base}${PLUGIN}/apps/0/icon`)).status).toBe(404)
+  })
+
+  describe('a webapp of this Signal K server', () => {
+    it('is opened directly, without the proxy', async () => {
+      start({
+        name: 'Freeboard',
+        url: '/@signalk/freeboard-sk/',
+        icon: '/@signalk/freeboard-sk/i.png',
+      })
+      await expect(readApps()).resolves.toEqual([
+        {
+          index: 0,
+          name: 'Freeboard',
+          localPath: '/@signalk/freeboard-sk/',
+          icon: '/@signalk/freeboard-sk/i.png',
+        },
+      ])
+      const status = await fetch(`${base}${PLUGIN}/status`)
+      await expect(status.json()).resolves.toEqual([{ index: 0, online: true }])
+      expect(plugin.statusMessage!()).toBe('Proxying to: /@signalk/freeboard-sk/')
+    })
+
+    it('is also reachable at its proxy address', async () => {
+      start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
+      const response = await fetch(`${base}${PLUGIN}/proxy/0/`, { redirect: 'manual' })
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe('/@signalk/freeboard-sk/')
+      expect((await fetch(`${base}${PLUGIN}/apps/0/icon`)).status).toBe(404)
+    })
+
+    it.each(['//evil.example/', '/\\evil.example/', `${PLUGIN}/proxy/0/`])(
+      'cannot be "%s"',
+      async (url) => {
+        start({ name: 'X', url })
+        await expect(readApps()).resolves.toEqual([])
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining('Invalid path at index 0'))
+      },
+    )
+  })
+})

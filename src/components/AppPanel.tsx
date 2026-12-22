@@ -1,12 +1,21 @@
 import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
-import { appKey, fetchApps, NotAllowedError, SETTINGS_HREF, type AppInfo } from './api'
+import {
+  appKey,
+  fetchApps,
+  loadEntries,
+  NotAllowedError,
+  saveEntries,
+  type AppEntry,
+  type AppInfo,
+} from './api'
 import { Home } from './Home'
 import { Icon } from './icons'
 import { useFullScreen, usePanelHeight } from './layout'
-import { readApp, useNavigation } from './navigation'
+import { readApp, SETUP, useNavigation } from './navigation'
 import { readFirstApp, saveFirstApp } from './preferences'
+import { Setup } from './Setup'
 import { useStatus } from './status'
 import { STYLES } from './styles'
 
@@ -48,6 +57,7 @@ const AppPanel: React.FC = () => {
       (list) => {
         setApps(list)
         setState('ready')
+        if (list.length === 0) return
         const first = list.length === 1 ? list[0] : list.find((a) => appKey(a) === readFirstApp())
         if (first && readApp() === null) replace(appKey(first))
       },
@@ -61,7 +71,8 @@ const AppPanel: React.FC = () => {
 
   const current = apps.find((app) => appKey(app) === currentKey)
   const runningKey = current && appKey(current)
-  const status = useStatus(apps.length > 0 && !current)
+  const settingUp = currentKey === SETUP
+  const status = useStatus(apps.length > 0 && !current && !settingUp)
 
   React.useEffect(() => {
     if (runningKey === undefined) return
@@ -94,6 +105,11 @@ const AppPanel: React.FC = () => {
     const next = firstApp === key ? null : key
     setFirstApp(next)
     saveFirstApp(next)
+  }
+
+  const save = async (entries: AppEntry[]): Promise<void> => {
+    await saveEntries(entries)
+    setApps(await fetchApps(new AbortController().signal))
   }
 
   let content: React.ReactNode = null
@@ -129,6 +145,8 @@ const AppPanel: React.FC = () => {
         </button>
       </Note>
     )
+  } else if (settingUp) {
+    content = <Setup load={loadEntries} save={save} onClose={() => open(null)} />
   } else if (apps.length === 0) {
     content = (
       <Note title="Add your first app">
@@ -136,9 +154,9 @@ const AppPanel: React.FC = () => {
           Bring the other apps on your boat into Signal K, such as Grafana, Node-RED or Portainer,
           and switch between them here.
         </p>
-        <a className="ewp-button ewp-primary" href={SETTINGS_HREF}>
+        <button type="button" className="ewp-button ewp-primary" onClick={() => open(SETUP)}>
           Add an app
-        </a>
+        </button>
       </Note>
     )
   } else if (!current) {
@@ -147,6 +165,7 @@ const AppPanel: React.FC = () => {
         apps={apps}
         status={status}
         onOpen={open}
+        onSetup={() => open(SETUP)}
         onExitFullScreen={fullScreen.active ? fullScreen.toggle : undefined}
       />
     )
@@ -171,6 +190,7 @@ const AppPanel: React.FC = () => {
             setBarShown(false)
           }}
           onReload={() => reload(appKey(current))}
+          onSetup={() => open(SETUP)}
           onToggleFullScreen={fullScreen.toggle}
           onToggleOpensFirst={() => toggleOpensFirst(appKey(current))}
         />

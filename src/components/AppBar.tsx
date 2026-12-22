@@ -1,5 +1,5 @@
 import React from 'react'
-import { appKey, appUrl, SETTINGS_HREF, type AppInfo } from './api'
+import { appKey, appUrl, type AppInfo } from './api'
 import { AppBadge, Icon } from './icons'
 import { AppLink } from './AppLink'
 
@@ -13,6 +13,7 @@ interface AppBarProps {
   onReload: () => void
   onToggleFullScreen: () => void
   onToggleOpensFirst: () => void
+  onSetup: () => void
 }
 
 /** Always on screen, except in full screen mode: switches between apps. */
@@ -41,7 +42,7 @@ export const AppBar: React.FC<AppBarProps> = (props) => {
               onOpen={props.onOpen}
               aria-current={app === current ? 'page' : undefined}
             >
-              <AppBadge name={app.name} />
+              <AppBadge name={app.name} icon={app.icon} />
               {app.name}
             </AppLink>
           </span>
@@ -62,7 +63,13 @@ export const AppBar: React.FC<AppBarProps> = (props) => {
   )
 }
 
-const AppMenu: React.FC<AppBarProps> = ({ current, opensFirst, onReload, onToggleOpensFirst }) => {
+const AppMenu: React.FC<AppBarProps> = ({
+  current,
+  opensFirst,
+  onReload,
+  onToggleOpensFirst,
+  onSetup,
+}) => {
   const [open, setOpen] = React.useState(false)
   const anchor = React.useRef<HTMLDivElement>(null)
   const button = React.useRef<HTMLButtonElement>(null)
@@ -143,9 +150,9 @@ const AppMenu: React.FC<AppBarProps> = ({ current, opensFirst, onReload, onToggl
             Show this app first
             {opensFirst && <Icon name="check" />}
           </button>
-          <a role="menuitem" className="ewp-item" href={SETTINGS_HREF}>
+          <button type="button" role="menuitem" className="ewp-item" onClick={choose(onSetup)}>
             Add or change apps
-          </a>
+          </button>
         </div>
       )}
     </div>

@@ -34,6 +34,7 @@ module.exports = {
       filename: 'remoteEntry.js',
       exposes: {
         './AppPanel': './src/components/AppPanel',
+        './PluginConfigurationPanel': './src/components/PluginConfigurationPanel',
       },
       shared: [{ react: { singleton: true } }],
     }),

@@ -1,0 +1,212 @@
+import type { AddressInfo } from 'net'
+import * as http from 'http'
+import {
+  fetchIcon,
+  findApps,
+  findIconUrl,
+  inspectAddress,
+  readAddress,
+  readTitle,
+} from '../src/inspect'
+
+const anyHost = (): boolean => true
+
+describe('readAddress', () => {
+  it.each([
+    ['192.168.1.5:3000', ['http://192.168.1.5:3000', 'https://192.168.1.5:3000']],
+    ['  nas.local ', ['http://nas.local', 'https://nas.local']],
+    ['nas.local:9443', ['https://nas.local:9443', 'http://nas.local:9443']],
+    [':1880', ['http://127.0.0.1:1880', 'https://127.0.0.1:1880']],
+    ['1880/ui', ['http://127.0.0.1:1880/ui', 'https://127.0.0.1:1880/ui']],
+    ['HTTPS://nas', ['HTTPS://nas', 'http://nas']],
+    ['ftp://nas', ['ftp://nas']],
+  ])('reads "%s"', (typed, addresses) => {
+    expect(readAddress(typed)).toEqual(addresses)
+  })
+})
+
+describe('reading a page', () => {
+  it('takes the title as the name', () => {
+    expect(readTitle('<head><title>\n Tom &amp; Jerry&#39;s </title>')).toBe("Tom & Jerry's")
+    expect(readTitle('<p>no title</p>')).toBe('')
+  })
+
+  const page = new URL('http://app/ui/')
+
+  it('prefers the large icon', () => {
+    const html =
+      '<link rel="icon" href="small.ico"><link rel=apple-touch-icon href=/big.png><link rel="stylesheet" href="x.css">'
+    expect(findIconUrl(html, page).href).toBe('http://app/big.png')
+    expect(findIconUrl('<link href="i.svg" rel="shortcut icon">', page).href).toBe(
+      'http://app/ui/i.svg',
+    )
+  })
+
+  it('falls back to the traditional address', () => {
+    expect(findIconUrl('<link rel="mask-icon" href="m.svg">', page).href).toBe(
+      'http://app/favicon.ico',
+    )
+  })
+})
+
+describe('with a running app', () => {
+  let handler: http.RequestListener
+  let port: number
+  const server = http.createServer((req, res) => handler(req, res))
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    port = (server.address() as AddressInfo).port
+  })
+  afterAll(() => server.close())
+
+  const inspect = (address = `127.0.0.1:${port}`): ReturnType<typeof inspectAddress> =>
+    inspectAddress(address, anyHost)
+  const html =
+    (body: string): http.RequestListener =>
+    (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(body)
+    }
+
+  it('works out all settings from the address', async () => {
+    handler = html('<title>Grafana</title>')
+    await expect(inspect()).resolves.toEqual({
+      ok: true,
+      app: {
+        name: 'Grafana',
+        url: `http://127.0.0.1:${port}/`,
+        allowSelfSigned: false,
+        rewritePaths: true,
+      },
+    })
+  })
+
+  it('corrects https:// for an app that speaks plain http', async () => {
+    handler = html('<title>Grafana</title>')
+    await expect(inspect(`https://127.0.0.1:${port}`)).resolves.toMatchObject({
+      ok: true,
+      app: { url: `http://127.0.0.1:${port}/` },
+    })
+  })
+
+  it('reads the name from the page it is sent to, and keeps the typed address', async () => {
+    handler = (req, res) => {
+      if (req.url === '/login') html('<title>Log in to NAS</title>')(req, res)
+      else res.writeHead(302, { location: '/login' }).end()
+    }
+    await expect(inspect()).resolves.toMatchObject({
+      app: { name: 'Log in to NAS', url: `http://127.0.0.1:${port}/` },
+    })
+  })
+
+  it('leaves an app alone that already knows its address here', async () => {
+    handler = html('<base href="/plugins/signalk-embedded-webapp-proxy/proxy/grafana/">')
+    await expect(inspect()).resolves.toMatchObject({ app: { rewritePaths: false } })
+  })
+
+  it('uses the host as the name of a page without a title', async () => {
+    handler = (_req, res) => res.end('ok')
+    await expect(inspect()).resolves.toMatchObject({ app: { name: '127.0.0.1' } })
+  })
+
+  it('reports a page that does not exist', async () => {
+    handler = (_req, res) => res.writeHead(404).end()
+    await expect(inspect()).resolves.toEqual({ ok: false, reason: 'no-page' })
+  })
+
+  it('does not follow a redirect to a blocked host', async () => {
+    const visited: string[] = []
+    handler = (req, res) => {
+      visited.push(req.url ?? '')
+      res.writeHead(302, { location: 'http://169.254.169.254/latest' }).end()
+    }
+    const result = await inspectAddress(`127.0.0.1:${port}`, (host) => host === '127.0.0.1')
+    expect(result.ok).toBe(true)
+    expect(visited).toEqual(['/'])
+  })
+
+  it('stops at an endless redirect', async () => {
+    let count = 0
+    handler = (_req, res) => {
+      count++
+      res.writeHead(302, { location: '/again' }).end()
+    }
+    await inspect()
+    expect(count).toBeLessThanOrEqual(6)
+  })
+
+  it('does not read more of a huge page than it needs', async () => {
+    handler = html(`<title>Big</title>${'x'.repeat(3 * 1024 * 1024)}`)
+    await expect(inspect()).resolves.toMatchObject({ app: { name: 'Big' } })
+  })
+
+  describe('icons', () => {
+    const icon = (): ReturnType<typeof fetchIcon> =>
+      fetchIcon(`http://127.0.0.1:${port}/`, false, anyHost)
+
+    it('returns the icon the page names', async () => {
+      handler = (req, res) => {
+        if (req.url === '/i.png') res.writeHead(200, { 'content-type': 'image/png' }).end('png')
+        else html('<link rel="icon" href="/i.png">')(req, res)
+      }
+      await expect(icon()).resolves.toEqual({ contentType: 'image/png', body: Buffer.from('png') })
+    })
+
+    it('ignores what is not an image, or too large', async () => {
+      handler = html('<title>The start page, for every address</title>')
+      await expect(icon()).resolves.toBeNull()
+      handler = (_req, res) =>
+        res.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.alloc(300 * 1024))
+      await expect(icon()).resolves.toBeNull()
+    })
+
+    it('has none for an app that is not running', async () => {
+      await expect(fetchIcon('http://127.0.0.1:1/', false, anyHost)).resolves.toBeNull()
+    })
+  })
+})
+
+describe('inspectAddress without a usable app', () => {
+  it.each(['file:///etc/passwd', 'http://user:pw@host/', 'http://', ''])(
+    'refuses "%s"',
+    async (address) => {
+      await expect(inspectAddress(address, anyHost)).resolves.toEqual({
+        ok: false,
+        reason: 'invalid',
+      })
+    },
+  )
+
+  it('refuses a blocked host', async () => {
+    await expect(inspectAddress('blocked', () => false)).resolves.toEqual({
+      ok: false,
+      reason: 'invalid',
+    })
+  })
+
+  it('says why nothing answers', async () => {
+    await expect(inspectAddress('127.0.0.1:1', anyHost)).resolves.toEqual({
+      ok: false,
+      reason: 'refused',
+    })
+  })
+})
+
+describe('findApps', () => {
+  it('returns what answers, and skips the port of Signal K', async () => {
+    const asked: string[] = []
+    const apps = await findApps(new Set([3000]), (address) => {
+      asked.push(address)
+      return Promise.resolve(
+        address === '127.0.0.1:1880'
+          ? {
+              ok: true,
+              app: { name: 'Node-RED', url: address, allowSelfSigned: false, rewritePaths: true },
+            }
+          : { ok: false, reason: 'refused' },
+      )
+    })
+    expect(apps.map((app) => app.name)).toEqual(['Node-RED'])
+    expect(asked).not.toContain('127.0.0.1:3000')
+  })
+})

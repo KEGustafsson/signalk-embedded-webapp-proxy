@@ -8,6 +8,9 @@ import React from 'react'
 
 const PARAM = 'app'
 
+/** Shown in place of an app. No app can have this key: they start with a letter or digit. */
+export const SETUP = '_setup'
+
 function splitHash(): { path: string; params: URLSearchParams } {
   const [path = '', query = ''] = window.location.hash.split('?', 2)
   return { path, params: new URLSearchParams(query) }

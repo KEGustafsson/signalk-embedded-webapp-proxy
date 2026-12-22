@@ -1,12 +1,13 @@
 import type { Plugin, ServerAPI } from '@signalk/server-api'
 import type { IRouter, Request, Response } from 'express'
 import type { ClientRequest, IncomingMessage, Server, ServerResponse } from 'http'
-import { randomBytes } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import { Socket } from 'net'
 import { Readable } from 'stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
 import { NOT_STARTED_ANSWER, sendError, unknownAppAnswer, unreachableAnswer } from './error-page'
+import { fetchIcon, findApps, inspectAddress, type AppIcon } from './inspect'
 import { classifyError, createStatusChecker, type AppStatus } from './reachability'
 
 interface ServerAPIWithServer extends ServerAPI {
@@ -37,6 +38,8 @@ interface AppConfig {
   timeout: number // proxy connection timeout in ms; 0 means no timeout
   appPath: string // custom proxy path identifier; empty means index-only
   rewritePaths: boolean // inject script to rewrite absolute API paths through the proxy
+  localPath: string // path of a webapp of this Signal K server, opened without the proxy; else empty
+  icon: string // path of an icon on this Signal K server; empty means the app's own icon
 }
 
 const PLUGIN_ID = 'signalk-embedded-webapp-proxy'
@@ -109,6 +112,14 @@ const REWRITE_SCRIPT_OPEN = `<script ${REWRITE_SCRIPT_MARKER}>`
 // Pattern for custom app path identifiers — must start with a letter so it
 // cannot be confused with a numeric index.
 const APP_PATH_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]*$/
+
+// On this device an app either answers quickly or is not there.
+const FIND_TIMEOUT_MS = 2000
+
+// How long an app's icon is kept. A missing icon is looked for again sooner,
+// because the app may just not be running yet.
+const ICON_CACHE_MS = 60 * 60 * 1000
+const MISSING_ICON_CACHE_MS = 60 * 1000
 
 const PROXY_SUBPATH = '/proxy'
 const PLUGIN_PATH_PREFIX = `/plugins/${PLUGIN_ID}`
@@ -574,6 +585,29 @@ function skipRepeats(log: (message: string) => void): (message: string) => void 
 }
 
 /**
+ * Where the panel gets an app's icon. Browsers keep icons for a while, so the
+ * address must change when another app takes this position in the list.
+ */
+function iconOf(appConfig: AppConfig, index: number): { icon?: string } {
+  if (appConfig.icon) return { icon: appConfig.icon }
+  if (appConfig.localPath) return {}
+  const version = createHash('sha256').update(buildTarget(appConfig)).digest('hex').slice(0, 12)
+  return { icon: `${PLUGIN_PATH_PREFIX}/apps/${String(index)}/icon?v=${version}` }
+}
+
+/**
+ * Normalise a path on this Signal K server. Returns null for anything that
+ * would lead to another server, such as `//host/`, or back into this plugin.
+ */
+function readLocalPath(raw: string): string | null {
+  if (!raw.startsWith('/') || !URL.canParse(raw, 'http://localhost')) return null
+  const url = new URL(raw, 'http://localhost')
+  if (url.origin !== 'http://localhost') return null
+  if (url.pathname.startsWith(`${PLUGIN_PATH_PREFIX}/`)) return null
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
+/**
  * Validate and normalise one raw app-config entry into an {@link AppConfig}.
  * Throws if the entry is invalid (missing/blocked URL, scheme, host, appPath, timeout).
  */
@@ -583,9 +617,15 @@ function parseAppConfig(raw: Record<string, unknown>, index: number): AppConfig 
     throw new Error(`Missing URL at index ${index}`)
   }
 
+  // A path instead of a full address names a webapp of this Signal K server.
+  const localPath = rawUrl.startsWith('/') ? readLocalPath(rawUrl) : ''
+  if (localPath === null) {
+    throw new Error(`Invalid path at index ${index}: "${rawUrl}"`)
+  }
+
   let parsed: URL
   try {
-    parsed = new URL(rawUrl)
+    parsed = new URL(localPath ? `http://localhost${localPath}` : rawUrl)
   } catch {
     throw new Error(`Invalid URL at index ${index}: "${rawUrl}"`)
   }
@@ -658,6 +698,8 @@ function parseAppConfig(raw: Record<string, unknown>, index: number): AppConfig 
     timeout,
     appPath,
     rewritePaths,
+    localPath,
+    icon: (typeof raw['icon'] === 'string' && readLocalPath(raw['icon'])) || '',
   }
 }
 
@@ -1270,6 +1312,20 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
   let checkStatus: () => Promise<AppStatus[]> = () => Promise.resolve([])
   let upgradeHandler: ((req: IncomingMessage, socket: Socket, head: Buffer) => void) | null = null
 
+  const icons = new Map<AppConfig, { until: number; icon: Promise<AppIcon | null> }>()
+
+  function readIcon(appConfig: AppConfig): Promise<AppIcon | null> {
+    const cached = icons.get(appConfig)
+    if (cached && cached.until > Date.now()) return cached.icon
+    const icon = fetchIcon(`${buildTarget(appConfig)}/`, appConfig.allowSelfSigned, isValidHost)
+    const entry = { until: Date.now() + ICON_CACHE_MS, icon }
+    icons.set(appConfig, entry)
+    void icon.then((found) => {
+      if (!found) entry.until = Date.now() + MISSING_ICON_CACHE_MS
+    })
+    return icon
+  }
+
   const plugin: Plugin = {
     id: PLUGIN_ID,
     name: PLUGIN_NAME,
@@ -1296,7 +1352,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       const nextProxies: (ProxyPair | null)[] = nextApps.map((appConfig, appIndex) => {
         // Null slot: this config entry failed validation. Keep the position so
         // later apps retain their numeric index (see parseConfig).
-        if (!appConfig) return null
+        if (!appConfig || appConfig.localPath) return null
         const proxyPathPrefix = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${appConfig.appPath || String(appIndex)}`
         // Compute the rewrite script once per app — its inputs are static for
         // the life of the plugin instance, so re-building it on every HTML
@@ -1522,8 +1578,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       proxies = nextProxies
       checkStatus = createStatusChecker(
         // With a slash at the end, like the address the panel opens.
-        nextApps.map((a) => a && { url: `${buildTarget(a)}/`, allowSelfSigned: a.allowSelfSigned }),
+        nextApps.map((a) =>
+          a?.localPath
+            ? 'local'
+            : a && { url: `${buildTarget(a)}/`, allowSelfSigned: a.allowSelfSigned },
+        ),
       )
+      icons.clear()
       started = true
     },
 
@@ -1550,7 +1611,15 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         const list = currentApps.flatMap((a, i) =>
           a == null
             ? []
-            : [{ index: i, name: a.name, ...(a.appPath ? { appPath: a.appPath } : {}) }],
+            : [
+                {
+                  index: i,
+                  name: a.name,
+                  ...(a.appPath ? { appPath: a.appPath } : {}),
+                  ...(a.localPath ? { localPath: a.localPath } : {}),
+                  ...iconOf(a, i),
+                },
+              ],
         )
         res.json(list)
       })
@@ -1560,6 +1629,47 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       router.get('/status', (_req: Request, res: Response): void => {
         res.setHeader('Cache-Control', 'no-store')
         void checkStatus().then((apps) => res.json(apps))
+      })
+
+      router.get('/apps/:index/icon', (req: Request, res: Response): void => {
+        const app = currentApps[resolveAppIndex(firstHeaderValue(req.params['index']), currentApps)]
+        if (!app || app.localPath) {
+          res.status(404).end()
+          return
+        }
+        void readIcon(app).then((icon) => {
+          if (!icon) {
+            res.status(404).end()
+            return
+          }
+          res.setHeader('Content-Type', icon.contentType)
+          res.setHeader('X-Content-Type-Options', 'nosniff')
+          // An SVG opened directly must not run scripts as Signal K.
+          res.setHeader(
+            'Content-Security-Policy',
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          )
+          res.setHeader('Cache-Control', 'private, max-age=3600')
+          res.end(icon.body)
+        })
+      })
+
+      // Work out the settings of the app at an address a person typed.
+      router.post('/inspect', (req: Request, res: Response): void => {
+        const address = (req.body as { address?: unknown } | undefined)?.address
+        void (
+          typeof address === 'string' && address.length <= 2048
+            ? inspectAddress(address, isValidHost)
+            : Promise.resolve({ ok: false, reason: 'invalid' })
+        ).then((result) => res.json(result))
+      })
+
+      // Look for apps on this device. Signal K itself is not one of them.
+      router.post('/find', (req: Request, res: Response): void => {
+        const ownPort = req.socket.localPort
+        void findApps(new Set(ownPort === undefined ? [] : [ownPort]), (address) =>
+          inspectAddress(address, isValidHost, FIND_TIMEOUT_MS),
+        ).then((apps) => res.json(apps))
       })
 
       // Single parameterized route handles both numeric indices (e.g. /proxy/0)
@@ -1577,6 +1687,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             return
           }
           const idx = resolveAppIndex(appId, currentApps)
+          const localPath = currentApps[idx]?.localPath
+          if (localPath) {
+            res.redirect(localPath)
+            return
+          }
           const pair = idx >= 0 && idx < proxies.length ? proxies[idx] : undefined
           if (!pair) {
             sendError(req, res, unknownAppAnswer(appId))
@@ -1632,7 +1747,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   type: 'string' as const,
                   title: 'Application URL',
                   description:
-                    'URL of the application — protocol and host are required, port is optional (defaults to 80 for http, 443 for https), base path is optional — e.g. http://192.168.1.100:9000 or https://myapp.local/admin',
+                    'URL of the application — protocol and host are required, port is optional (defaults to 80 for http, 443 for https), base path is optional — e.g. http://192.168.1.100:9000 or https://myapp.local/admin. A path such as /@signalk/freeboard-sk/ opens a webapp of this Signal K server directly.',
                   default: 'http://127.0.0.1',
                 },
                 allowSelfSigned: {
@@ -1647,6 +1762,12 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   description:
                     'Inject a script into HTML responses that rewrites absolute API paths (e.g. /api/auth) so they route through the proxy. Enable this for SPAs like Portainer or Grafana whose frontend uses absolute paths — eliminates the need for --base-url on the target container.',
                   default: false,
+                },
+                icon: {
+                  type: 'string' as const,
+                  title: 'Icon',
+                  description:
+                    'Path of an icon on this Signal K server. Leave empty to use the icon of the application.',
                 },
                 timeout: {
                   type: 'number' as const,
@@ -1668,7 +1789,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       // Ignore null slots (apps that failed validation).
       const configured = currentApps.filter((a): a is AppConfig => a != null)
       if (configured.length === 0) return 'No apps configured'
-      const targets = configured.map((a) => buildTarget(a)).join(', ')
+      const targets = configured.map((a) => a.localPath || buildTarget(a)).join(', ')
       const suffix = wsUnavailable ? ' (WebSocket support unavailable)' : ''
       return `Proxying to: ${targets}${suffix}`
     },

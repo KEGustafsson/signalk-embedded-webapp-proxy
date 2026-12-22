@@ -56,6 +56,12 @@ function oneApp(overrides: Record<string, unknown> = {}): object {
   return { apps: [{ name: 'Test App', url: 'http://localhost:9000', ...overrides }] }
 }
 
+/** Leaves out the generated icon address, which most tests are not about. */
+function withoutIcons(res: Response): unknown {
+  const list = (res.json as jest.Mock).mock.calls[0][0] as Record<string, unknown>[]
+  return list.map(({ icon: _icon, ...app }) => app)
+}
+
 type ProxyReqFn = (proxyReq: { setHeader: jest.Mock; once: jest.Mock }, req: unknown) => void
 
 /** A response that records what the plugin answers itself. */
@@ -793,6 +799,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           registeredGetHandlers.set(path, handler)
           return mockRouter
         }),
+        post: jest.fn(),
       } as unknown as IRouter
     })
 
@@ -834,7 +841,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const handler = registeredGetHandlers.get('/apps')!
       const mockRes = { json: jest.fn() } as unknown as Response
       handler({} as Request, mockRes)
-      expect(mockRes.json).toHaveBeenCalledWith([])
+      expect(withoutIcons(mockRes)).toEqual([])
     })
 
     it('/apps returns configured app list after start', () => {
@@ -852,7 +859,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const handler = registeredGetHandlers.get('/apps')!
       const mockRes = { json: jest.fn() } as unknown as Response
       handler({} as Request, mockRes)
-      expect(mockRes.json).toHaveBeenCalledWith([
+      expect(withoutIcons(mockRes)).toEqual([
         { index: 0, name: 'Portainer', appPath: 'portainer' },
         { index: 1, name: 'Grafana' },
       ])
@@ -881,7 +888,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const appsHandler = registeredGetHandlers.get('/apps')!
       const appsRes = { json: jest.fn() } as unknown as Response
       appsHandler({} as Request, appsRes)
-      expect(appsRes.json).toHaveBeenCalledWith([
+      expect(withoutIcons(appsRes)).toEqual([
         { index: 0, name: 'A' },
         { index: 2, name: 'C' },
       ])
@@ -925,7 +932,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const appsHandler = registeredGetHandlers.get('/apps')!
       const appsRes = { json: jest.fn() } as unknown as Response
       appsHandler({} as Request, appsRes)
-      expect(appsRes.json).toHaveBeenCalledWith([
+      expect(withoutIcons(appsRes)).toEqual([
         { index: 0, name: 'A' },
         { index: 2, name: 'C' },
       ])
@@ -3345,6 +3352,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           return mockRouter
         }),
         get: jest.fn(() => mockRouter),
+        post: jest.fn(),
       } as unknown as IRouter
     })
 
@@ -3388,12 +3396,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           getHandlers.set(p, h)
           return router
         }),
+        post: jest.fn(),
       } as unknown as IRouter
       plugin.registerWithRouter!(router)
       const h = getHandlers.get('/apps')!
       const mockRes = { json: jest.fn() } as unknown as Response
       h({} as Request, mockRes)
-      expect(mockRes.json).toHaveBeenCalledWith([{ index: 0, name: 'P', appPath: 'portainer' }])
+      expect(withoutIcons(mockRes)).toEqual([{ index: 0, name: 'P', appPath: 'portainer' }])
     })
   })
 })

@@ -77,7 +77,39 @@ background:var(--ewp-surface);border:1px solid var(--ewp-line);color:inherit;tex
 .ewp-note p{margin:0 0 20px;color:var(--ewp-muted)}
 .ewp-note .ewp-button{display:inline-flex}
 
+.ewp-badge img{width:100%;height:100%;object-fit:contain;border-radius:inherit}
+
+.ewp-setup{flex:1;overflow:auto;padding:24px}
+.ewp-setup-inner{max-width:720px;margin:0 auto}
+.ewp-setup h2{margin:28px 0 8px;font-size:18px;font-weight:700;color:inherit}
+.ewp-setup p{margin:0 0 12px;color:var(--ewp-muted)}
+.ewp-rows{list-style:none;margin:0 0 16px;padding:0;background:var(--ewp-surface);border:1px solid var(--ewp-line);border-radius:14px}
+.ewp-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 12px}
+.ewp-row+.ewp-row{border-top:1px solid var(--ewp-line)}
+.ewp-row .ewp-badge{width:40px;height:40px;border-radius:10px;font-size:20px;margin-right:6px}
+.ewp-row-text{flex:1;min-width:140px}
+.ewp-row-name{display:block;font-weight:600;overflow-wrap:anywhere}
+.ewp-row-address{display:block;font-size:14px;color:var(--ewp-muted);overflow-wrap:anywhere}
+.ewp-button:disabled{opacity:.4;cursor:default;background:none}
+.ewp-primary:disabled{opacity:.6;background:var(--ewp-accent)}
+.ewp-outline{border:1px solid var(--ewp-line);background:var(--ewp-surface)}
+.ewp-field{display:block;margin:0 0 18px}
+.ewp-label{display:block;margin-bottom:4px;font-weight:600}
+.ewp-hint{display:block;margin-top:4px;font-size:14px;color:var(--ewp-muted)}
+.ewp-input{display:block;width:100%;min-height:44px;padding:8px 12px;font:inherit;color:inherit;
+background:var(--ewp-surface);border:1px solid #8795a4;border-radius:8px}
+.ewp-input:focus-visible{outline:3px solid var(--ewp-focus);outline-offset:-1px}
+.ewp-check{display:flex;gap:12px;align-items:flex-start;margin:0 0 18px;cursor:pointer}
+.ewp-check input{flex:none;width:24px;height:24px;margin:0}
+.ewp-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.ewp-setup summary{min-height:44px;padding:10px 0;font-weight:600;cursor:pointer}
+.ewp-message{margin:0 0 16px;padding:14px 16px;border-radius:12px;background:var(--ewp-accent-soft)}
+.ewp-message.ewp-problem{background:#fdf0e8;color:#6e2c06}
+.ewp-message p{margin:0 0 6px;color:inherit}
+.ewp-message ul{margin:0;padding-left:20px}
+.ewp-undo{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 6px 6px 16px}
+
 @media (max-width:1000px){.ewp-wide{display:none}}
-@media (max-width:600px){.ewp-home{padding:16px}}
+@media (max-width:600px){.ewp-home,.ewp-setup{padding:16px}}
 @media (prefers-reduced-motion:reduce){.ewp-spinner{animation-duration:4s}}
 `

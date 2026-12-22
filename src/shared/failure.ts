@@ -51,7 +51,7 @@ export const FAILURE_TEXT: Record<FailureReason, FailureText> = {
     short: 'Certificate not trusted',
     message:
       'The app uses a security certificate that cannot be verified. This is normal for apps on your own network.',
-    advice: ['If this is your own app, turn on “Allow Self-Signed Certificates” in its settings.'],
+    advice: ['If this is your own app, turn on “Trust the app’s own certificate” in its settings.'],
   },
   protocol: {
     short: 'Address needs http://',

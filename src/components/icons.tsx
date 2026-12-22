@@ -7,6 +7,9 @@ const PATHS = {
   more: 'M12 5v.01M12 12v.01M12 19v.01',
   down: 'M6 9l6 6 6-6',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+  back: 'M15 5l-7 7 7 7',
+  up: 'M6 15l6-6 6 6',
+  plus: 'M12 5v14M5 12h14',
   check: 'M5 12.5l4.5 4.5L19 7.5',
 } as const
 
@@ -28,13 +31,23 @@ function hueOf(name: string): number {
   return hash
 }
 
-/** Stands in for an app's logo: its first letter on its own colour. */
-export const AppBadge: React.FC<{ name: string }> = ({ name }) => (
-  <span
-    className="ewp-badge"
-    style={{ backgroundColor: `hsl(${String(hueOf(name))}, 55%, 36%)` }}
-    aria-hidden="true"
-  >
-    {Array.from(name.trim())[0]?.toUpperCase() ?? '?'}
-  </span>
-)
+/** An app's icon, or its first letter on its own colour if it has none. */
+export const AppBadge: React.FC<{ name: string; icon?: string | undefined }> = ({ name, icon }) => {
+  const [failed, setFailed] = React.useState<string>()
+  if (icon && icon !== failed) {
+    return (
+      <span className="ewp-badge" aria-hidden="true">
+        <img src={icon} alt="" loading="lazy" onError={() => setFailed(icon)} />
+      </span>
+    )
+  }
+  return (
+    <span
+      className="ewp-badge"
+      style={{ backgroundColor: `hsl(${String(hueOf(name))}, 55%, 36%)` }}
+      aria-hidden="true"
+    >
+      {Array.from(name.trim())[0]?.toUpperCase() ?? '?'}
+    </span>
+  )
+}

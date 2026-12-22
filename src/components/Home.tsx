@@ -1,6 +1,6 @@
 import React from 'react'
 import { FAILURE_TEXT } from '../shared/failure'
-import { appKey, SETTINGS_HREF, type AppInfo, type AppStatus } from './api'
+import { appKey, type AppInfo, type AppStatus } from './api'
 import { AppBadge, Icon } from './icons'
 import { AppLink } from './AppLink'
 
@@ -15,12 +15,13 @@ interface HomeProps {
   /** By index of the app. Apps that have not been checked yet are missing. */
   status: Map<number, AppStatus>
   onOpen: (key: string) => void
+  onSetup: () => void
   /** Set while the panel fills the screen. */
   onExitFullScreen: (() => void) | undefined
 }
 
 /** The list of apps. */
-export const Home: React.FC<HomeProps> = ({ apps, status, onOpen, onExitFullScreen }) => {
+export const Home: React.FC<HomeProps> = ({ apps, status, onOpen, onSetup, onExitFullScreen }) => {
   return (
     <div className="ewp-home">
       <div className="ewp-home-head">
@@ -31,16 +32,16 @@ export const Home: React.FC<HomeProps> = ({ apps, status, onOpen, onExitFullScre
             Exit full screen
           </button>
         )}
-        <a className="ewp-button" href={SETTINGS_HREF}>
+        <button type="button" className="ewp-button" onClick={onSetup}>
           <Icon name="settings" />
           Add or change apps
-        </a>
+        </button>
       </div>
       <ul className="ewp-tiles">
         {apps.map((app) => (
           <li key={appKey(app)}>
             <AppLink className="ewp-tile" app={app} onOpen={onOpen}>
-              <AppBadge name={app.name} />
+              <AppBadge name={app.name} icon={app.icon} />
               <span className="ewp-tile-text">
                 <span className="ewp-tile-name">{app.name}</span>
                 <StatusLine status={status.get(app.index)} />

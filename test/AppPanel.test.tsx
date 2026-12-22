@@ -63,7 +63,9 @@ beforeEach(() => {
   ) as unknown as typeof fetch
 })
 
-afterEach(() => {
+afterEach(async () => {
+  // Let requests that are still under way finish.
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve)))
   jest.restoreAllMocks()
 })
 
@@ -77,10 +79,7 @@ describe('before there is anything to show', () => {
   it('invites a new user to add an app', async () => {
     await renderPanel([])
     expect(screen.getByRole('heading', { name: 'Add your first app' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Add an app' })).toHaveAttribute(
-      'href',
-      '#/serverConfiguration/plugins/signalk-embedded-webapp-proxy',
-    )
+    expect(screen.getByRole('button', { name: 'Add an app' })).toBeInTheDocument()
   })
 
   it('offers to try again when the server does not answer', async () => {

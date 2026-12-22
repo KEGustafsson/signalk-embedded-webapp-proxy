@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Apps can be added, changed, put in order and removed in the panel. The same
+  screen replaces the technical form on the plugin settings page. Existing
+  settings are kept.
+- Adding an app needs only its address. The plugin works out the protocol,
+  whether to trust the certificate, whether to adjust links, and the name.
+- Apps on the same device and the other webapps of the Signal K server are
+  offered for adding with one tap.
+- A webapp of the Signal K server can be opened directly instead of through
+  the proxy, with a path as its address.
+- Apps are shown with their own icons.
 - A list of apps with one-tap access that shows whether each app is ready
   and, if not, why. It replaces the dropdown.
 - An app bar that stays on screen, so apps can be switched on a touch screen.

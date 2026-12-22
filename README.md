@@ -37,23 +37,27 @@ Then restart the SignalK server.
 
 ## Plugin Configuration
 
-After installation, configure the plugin in the SignalK admin UI:
+Enable **Embedded Webapp Proxy** under **Plugin Config** in the SignalK admin UI. Then add your apps, either there or directly in the panel with **Add or change apps**:
 
-1. Navigate to **Server** > **Plugin Config**
-2. Find **Embedded Webapp Proxy** in the plugin list
-3. Enable the plugin
-4. Add one or more applications under **Web Applications**:
+- **Found on this device** lists apps that run on the same device as SignalK, such as Node-RED or Grafana. Tap **Add**.
+- **Signal K webapps** lists the other webapps of your server, such as Freeboard-SK. They open directly, without going through the proxy.
+- For anything else, type the **address** you would use in a browser, for example `192.168.1.10:3000`. The plugin finds out by itself whether the app needs `https`, whether it uses its own certificate, and what it is called.
 
-| Field                              | Description                                                                          | Default              |
-| ---------------------------------- | ------------------------------------------------------------------------------------ | -------------------- |
-| **Name**                           | Display name shown in the app selector                                               | `My App`             |
-| **Proxy Path**                     | Custom path identifier (e.g. `portainer`). When set, the app is also accessible at `/plugins/signalk-embedded-webapp-proxy/proxy/<appPath>`. Must start with a letter; only letters, digits, and hyphens allowed. Values are normalised to lowercase, so `Portainer` and `portainer` resolve to the same path; configuring two apps that differ only in case is rejected. | _(none)_ |
-| **Application URL**                | URL with protocol and host required; port is optional (defaults to `80` for http, `443` for https); base path is optional — e.g. `http://192.168.1.100:9000`, `https://myapp.local/admin` | `http://127.0.0.1` |
-| **Allow Self-Signed Certificates** | Accept self-signed TLS certs (HTTPS only)                                            | `false`              |
-| **Rewrite Absolute Paths**         | Inject a script into HTML responses that rewrites absolute API paths (e.g. `/api/auth`) so they route through the proxy. Enable for SPAs like Portainer or Grafana — eliminates the need for `--base-url` on the target container. | `false` |
-| **Timeout (ms)**                   | `apps[].timeout` — milliseconds to wait for the target before returning a 502. `0` disables the timeout. E.g. `5000` for 5 s. | `0` |
+If nothing answers at the address, you are told why and can add the app anyway. Apps can be renamed, put in another order and removed at any time. Every change is saved right away.
 
-5. Click **Submit** to save
+### Settings of an app
+
+The plugin fills these in for you. You find them under **Change** > **More settings**, and in the plugin's configuration file:
+
+| Setting | In the file | Description | Default |
+| --- | --- | --- | --- |
+| **Name** | `name` | Shown in the list of apps. | |
+| **Address** | `url` | `http://` or `https://` address with an optional port and path. A path alone, such as `/@signalk/freeboard-sk/`, opens a webapp of this SignalK server directly. | |
+| **Name in links** | `appPath` | Makes the app available at `/plugins/signalk-embedded-webapp-proxy/proxy/<name>/`, even when the order of the apps changes. Letters, digits and hyphens, starting with a letter. Upper and lower case are the same. | position in the list |
+| **Trust the app's own certificate** | `allowSelfSigned` | Accept a certificate that cannot be verified. | `false` |
+| **Adjust the app's links** | `rewritePaths` | Send the app's absolute addresses (e.g. `/api/auth`) through the proxy. Needed for apps like Portainer or Grafana unless they are configured for the address of this plugin. | `false` |
+| **Longest wait for an answer** | `timeout` | How long a connected app may take, in milliseconds in the file and in seconds on screen. `0` means no limit. Connecting to the app is always limited to 10 seconds. | `0` |
+| | `icon` | Path of an icon on this SignalK server, used instead of the app's own icon. | |
 
 ### Example: Portainer CE + Grafana
 
@@ -178,7 +182,7 @@ Plugin configuration example:
 
 Portainer's frontend makes API calls using absolute paths (e.g. `POST /api/auth`). Without path rewriting these requests bypass the proxy and hit the SignalK server, causing login to fail silently.
 
-**Fix:** Enable **Rewrite Absolute Paths** (`rewritePaths: true`) in the plugin config. The proxy automatically injects a script into HTML responses that rewrites absolute API paths through the proxy. No `--base-url` flag is needed on the Portainer container.
+**Fix:** Turn on **Adjust the app's links** (`rewritePaths: true`). Apps you add in the panel have it on already. The proxy automatically injects a script into HTML responses that rewrites absolute API paths through the proxy. No `--base-url` flag is needed on the Portainer container.
 
 ```bash
 # HTTPS (default for Portainer CE v2.9+)
@@ -208,8 +212,9 @@ docker run -d \
 - **Only proxy trusted internal applications.** The plugin performs no authentication of its own; any app reachable at the configured host:port will be forwarded to anyone with access to the SignalK UI.
 - **iframe same-origin access.** The embedded iframe uses `allow-same-origin` in its sandbox so that cookie and session-based authentication works in proxied apps (e.g. Portainer). This means proxied content runs at the SignalK admin origin and can read admin-origin cookies, `localStorage`, and `sessionStorage`. Only configure apps you fully trust.
 - **Content-Security-Policy is preserved, not stripped.** When `rewritePaths` is enabled, the proxy injects a small inline script into HTML responses. Rather than deleting the upstream app's `Content-Security-Policy` (which would also remove the app's own XSS containment), the proxy adds a per-response `nonce` to the policy's `script-src` and tags the injected script with the same nonce. A policy that already allows inline scripts via `'unsafe-inline'` is left untouched. Note: a CSP delivered via an in-page `<meta>` tag is not modified — if such an app fails to run with `rewritePaths`, configure it without `rewritePaths` (see below).
-- **Stable numeric indices.** If one app entry fails validation, the remaining apps keep their original positional index (`/proxy/2/` stays `/proxy/2/` even if the app at index 1 was rejected) rather than silently shifting. For URLs that must survive config edits, prefer a custom **Proxy Path** (`appPath`) over the numeric index.
+- **Stable numeric indices.** If one app entry fails validation, the remaining apps keep their original positional index (`/proxy/2/` stays `/proxy/2/` even if the app at index 1 was rejected) rather than silently shifting. For URLs that must survive config edits, prefer a **Name in links** (`appPath`) over the numeric index.
 - **Port is optional.** If omitted from the URL, the port defaults to `80` for `http` and `443` for `https`. An invalid host causes the app entry to be skipped and logged via `app.error`.
+- **Looking for apps.** Opening **Add an app** makes the plugin try about 20 well-known ports on the device SignalK runs on. It never searches other devices on the network.
 - **Cloud metadata endpoints are blocked.** The following hosts (and case/dot variants) are rejected at config-validation time to prevent SSRF against cloud instance metadata APIs:
   - `169.254.169.254` (AWS, GCP, OpenStack, DigitalOcean)
   - `metadata.google.internal` (GCP)
@@ -255,7 +260,7 @@ The page names the cause and what to do about it. The address and the exact erro
 
 ### Login or POST requests hang
 
-The application's frontend is making API calls with absolute paths that bypass the proxy. Enable **Rewrite Absolute Paths** (`rewritePaths: true`) in the plugin config for that app. This injects a script that rewrites `/api/...` calls to go through the proxy. See the **Portainer CE** section above.
+The application's frontend is making API calls with absolute paths that bypass the proxy. Turn on **Adjust the app's links** (`rewritePaths: true`) for that app. This injects a script that rewrites `/api/...` calls to go through the proxy. See the **Portainer CE** section above.
 
 ### Container console/terminal not working (WebSocket)
 
