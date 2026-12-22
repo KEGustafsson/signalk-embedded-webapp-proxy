@@ -18,9 +18,13 @@ export type AppStatus =
   | { index: number; id: string; online: true }
   | { index: number; id: string; online: false; reason: FailureReason }
 
-/** Identifies an app in page addresses and in saved preferences. */
+/**
+ * Identifies an app in page addresses, so also in bookmarks. A path is a name
+ * the user gave the app, and leads to whatever has that name. A position is not:
+ * after a change of the order, an old bookmark must not open another app.
+ */
 export function appKey(app: AppInfo): string {
-  return app.appPath ?? String(app.index)
+  return app.appPath ?? `_${String(app.index)}-${app.id}`
 }
 
 /** An app at its place. Changes when the place leads to another app. */
@@ -29,7 +33,7 @@ export function appRef(app: AppInfo): string {
 }
 
 export function appUrl(app: AppInfo): string {
-  return `${PLUGIN_PATH}/proxy/${appKey(app)}/`
+  return `${PLUGIN_PATH}/proxy/${app.appPath ?? String(app.index)}/`
 }
 
 /** The server answered, but does not let this user in. */

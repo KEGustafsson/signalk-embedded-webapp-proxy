@@ -60,6 +60,7 @@ display:grid;place-items:center;border-radius:0 0 14px 14px;background:rgba(20,3
 .ewp-home-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px}
 .ewp-title{flex:1;margin:0;font-size:24px;font-weight:700;line-height:1.3;color:inherit}
 .ewp-message{margin:0 0 16px;padding:14px 16px;border-radius:12px;background:var(--ewp-accent-soft)}
+.ewp>.ewp-message{margin:24px 24px 0}
 .ewp-tiles{list-style:none;margin:0;padding:0;display:grid;gap:12px;
 grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))}
 .ewp-tile{display:flex;align-items:center;gap:14px;min-height:88px;padding:16px;border-radius:14px;
@@ -76,7 +77,7 @@ background:var(--ewp-surface);border:1px solid var(--ewp-line);color:inherit;tex
 .ewp-note{margin:auto;max-width:460px;padding:24px;text-align:center}
 .ewp-note h2{margin:0 0 8px;font-size:22px;font-weight:700;line-height:1.3;color:inherit}
 .ewp-note p{margin:0 0 20px;color:var(--ewp-muted)}
-.ewp-note .ewp-button{display:inline-flex}
+.ewp-note .ewp-button{display:inline-flex;vertical-align:middle}
 
 @media (max-width:1000px){.ewp-wide{display:none}}
 @media (max-width:600px){.ewp-home{padding:16px}}
