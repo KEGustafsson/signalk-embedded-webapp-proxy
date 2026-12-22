@@ -1,5 +1,5 @@
 import React from 'react'
-import { fetchApps, NotAllowedError, type AppInfo } from './api'
+import { appKey, fetchApps, NotAllowedError, type AppInfo } from './api'
 
 // How often the list is read again, in case somebody changes the settings on
 // another device. The list of apps also shows it, so it is read more often there.
@@ -23,10 +23,14 @@ export function useApps(openApp: string | null): {
 
   React.useEffect(() => {
     const controller = new AbortController()
+    let latest = 0
     const update = (): void => {
       if (document.hidden) return
+      const request = ++latest
       fetchApps(controller.signal).then(
         (list) => {
+          // A slow answer must not bring back an older list.
+          if (request !== latest || controller.signal.aborted) return
           // Keep the same list if nothing has changed, so that nothing is drawn again.
           setApps((known) => (JSON.stringify(known) === JSON.stringify(list) ? known : list))
           setState('ready')
@@ -57,4 +61,22 @@ export function useApps(openApp: string | null): {
   }, [])
 
   return { apps, state, retry }
+}
+
+/**
+ * The app at a place in the list, for as long as it stays the same app. If the
+ * settings are changed so that the place leads somewhere else, or nowhere, the
+ * app is `gone`. The new one must be opened by the user, not by itself.
+ */
+export function useOpenApp(
+  apps: AppInfo[],
+  key: string | null,
+): { app: AppInfo | undefined; gone: AppInfo | null } {
+  const [opened, setOpened] = React.useState<AppInfo | null>(null)
+  const found = apps.find((app) => appKey(app) === key)
+  const isGone = opened !== null && appKey(opened) === key && found?.id !== opened.id
+  React.useEffect(() => {
+    if (!isGone) setOpened(found ?? null)
+  }, [found, isGone])
+  return isGone ? { app: undefined, gone: opened } : { app: found, gone: null }
 }

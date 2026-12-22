@@ -30,8 +30,8 @@ export interface Navigation {
   current: string | null
   /** Show an app, or the list of apps for null. */
   open: (key: string | null) => void
-  /** Show an app without adding a step for the Back button. */
-  replace: (key: string) => void
+  /** The same, but without adding a step for the Back button. */
+  replace: (key: string | null) => void
 }
 
 export function useNavigation(): Navigation {
@@ -51,7 +51,7 @@ export function useNavigation(): Navigation {
     setCurrent(key)
   }, [])
 
-  const replace = React.useCallback((key: string) => {
+  const replace = React.useCallback((key: string | null) => {
     window.history.replaceState(window.history.state, '', hrefFor(key))
     setCurrent(key)
   }, [])
