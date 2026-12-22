@@ -65,6 +65,13 @@ describe('probe', () => {
     })
   })
 
+  it('reports an address that cannot be used at all', async () => {
+    await expect(probe(target('ftp://127.0.0.1/'))).resolves.toEqual({
+      online: false,
+      reason: 'unknown',
+    })
+  })
+
   it('reports an unused port as refused', async () => {
     const server = net.createServer()
     const port = await listen(server)

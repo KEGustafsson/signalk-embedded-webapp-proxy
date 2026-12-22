@@ -54,7 +54,7 @@ export type ProbeResult = { online: true } | { online: false; reason: FailureRea
  * is something to open, even if it is an error or a redirect to a login page.
  */
 export function probe(target: ProbeTarget, timeoutMs = PROBE_TIMEOUT_MS): Promise<ProbeResult> {
-  return new Promise((resolve) => {
+  return new Promise<ProbeResult>((resolve) => {
     const secure = target.url.startsWith('https:')
     const request = (secure ? https : http).get(
       target.url,
@@ -73,7 +73,8 @@ export function probe(target: ProbeTarget, timeoutMs = PROBE_TIMEOUT_MS): Promis
     )
     // Also fires after `response.destroy()`. The promise is settled by then.
     request.on('error', (err) => resolve({ online: false, reason: classifyError(err) }))
-  })
+    // `get` throws for an address it cannot use at all.
+  }).catch((err: unknown) => ({ online: false, reason: classifyError(err) }))
 }
 
 export type AppStatus = { index: number } & ProbeResult

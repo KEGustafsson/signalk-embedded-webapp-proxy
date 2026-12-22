@@ -804,7 +804,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
     it('/status reports each app that is set up, and nothing once stopped', async () => {
       mockCreateProxyMiddleware.mockReturnValue(jest.fn() as unknown as MockProxyMiddleware)
       const { createServer } = jest.requireActual<typeof import('http')>('http')
-      const upstream = createServer((_req, res) => res.end('ok'))
+      // Strict about the slash at the end, like the address the panel opens.
+      const upstream = createServer((req, res) => {
+        res.statusCode = req.url === '/app/' ? 200 : 404
+        res.end()
+      })
       await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
       const { port } = upstream.address() as { port: number }
       const readStatus = (): Promise<unknown> =>
@@ -815,7 +819,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           ),
         )
       try {
-        plugin.start(oneApp({ url: `http://127.0.0.1:${port}` }), jest.fn())
+        plugin.start(oneApp({ url: `http://127.0.0.1:${port}/app/` }), jest.fn())
         plugin.registerWithRouter!(mockRouter)
         await expect(readStatus()).resolves.toEqual([{ index: 0, online: true }])
         void plugin.stop()

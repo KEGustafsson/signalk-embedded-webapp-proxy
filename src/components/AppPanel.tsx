@@ -37,8 +37,8 @@ const AppPanel: React.FC = () => {
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
   const { current: currentKey, open, replace } = useNavigation()
-  const height = usePanelHeight(root)
   const fullScreen = useFullScreen(root)
+  const height = usePanelHeight(root, fullScreen.active)
 
   React.useEffect(() => {
     // AbortController so an in-flight fetch from a previous mount/render does

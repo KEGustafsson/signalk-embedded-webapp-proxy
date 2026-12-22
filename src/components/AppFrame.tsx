@@ -12,7 +12,15 @@ export const AppFrame: React.FC<AppFrameProps> = ({ app, visible, frameRef }) =>
   const [loaded, setLoaded] = React.useState(false)
   return (
     <div className="ewp-frame" hidden={!visible}>
+      {/* Behind the frame: an app is often usable long before its last image has loaded. */}
+      {!loaded && (
+        <div className="ewp-opening" role="status">
+          <div className="ewp-spinner" />
+          Opening {app.name}…
+        </div>
+      )}
       <iframe
+        className={loaded ? 'ewp-loaded' : undefined}
         ref={frameRef}
         src={appUrl(app)}
         title={app.name}
@@ -24,12 +32,6 @@ export const AppFrame: React.FC<AppFrameProps> = ({ app, visible, frameRef }) =>
         allow="fullscreen; clipboard-read; clipboard-write"
         referrerPolicy="no-referrer"
       />
-      {!loaded && (
-        <div className="ewp-opening" role="status">
-          <div className="ewp-spinner" />
-          Opening {app.name}…
-        </div>
-      )}
     </div>
   )
 }

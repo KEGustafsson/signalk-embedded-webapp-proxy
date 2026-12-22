@@ -272,6 +272,15 @@ describe('switching between apps', () => {
   })
 })
 
+it('needs no extra Back step after tapping the open app again', async () => {
+  await renderPanel()
+  fireEvent.click(tile('Grafana'))
+  switchTo('Grafana')
+  switchTo('Grafana')
+  await goBack()
+  expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+})
+
 describe('an open app', () => {
   it('shows what is happening until the app has loaded', async () => {
     await renderPanel()
@@ -444,8 +453,22 @@ describe('the height of the panel', () => {
     expect(panel()).toHaveStyle({ height: 'calc(100vh - 64px)' })
   })
 
-  it('fills the box the admin page made for it', async () => {
-    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(655)
+  it('is measured in its usual place, not while in full screen', async () => {
+    const rect = jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ top: 64 } as DOMRect)
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+    rect.mockReturnValue({ top: 0 } as DOMRect)
+    fireEvent(window, new Event('resize'))
+    rect.mockReturnValue({ top: 64 } as DOMRect)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(panel()).toHaveStyle({ height: 'calc(100vh - 64px)' })
+  })
+
+  it('fills the box even on a small phone in landscape', async () => {
+    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(215)
     await renderPanel()
     expect(panel()).toHaveStyle({ height: '100%' })
   })

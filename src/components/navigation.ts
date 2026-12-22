@@ -44,6 +44,7 @@ export function useNavigation(): Navigation {
   }, [])
 
   const open = React.useCallback((key: string | null) => {
+    if (key === readApp()) return // Another step here would make Back do nothing.
     // Not `location.hash = …`: on older servers the admin page would then build
     // the panel anew, and every running app would start over.
     window.history.pushState(window.history.state, '', hrefFor(key))

@@ -1521,7 +1521,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       currentApps = nextApps
       proxies = nextProxies
       checkStatus = createStatusChecker(
-        nextApps.map((a) => a && { url: buildTarget(a), allowSelfSigned: a.allowSelfSigned }),
+        // With a slash at the end, like the address the panel opens.
+        nextApps.map((a) => a && { url: `${buildTarget(a)}/`, allowSelfSigned: a.allowSelfSigned }),
       )
       started = true
     },
