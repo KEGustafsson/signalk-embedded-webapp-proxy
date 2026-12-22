@@ -43,6 +43,8 @@ Enable **Embedded Webapp Proxy** under **Plugin Config** in the SignalK admin UI
 - **Signal K webapps** lists the other webapps of your server, such as Freeboard-SK. They open directly, without going through the proxy.
 - For anything else, type the **address** you would use in a browser, for example `192.168.1.10:3000`. The plugin finds out by itself whether the app needs `https`, whether it uses its own certificate, and what it is called.
 
+On your own network, a certificate that cannot be verified is accepted, because apps there usually make their own. For an address on the internet you are asked to decide.
+
 If nothing answers at the address, you are told why and can add the app anyway. Apps can be renamed, put in another order and removed at any time. Every change is saved right away.
 
 ### Settings of an app

@@ -142,6 +142,17 @@ export function readAddress(text: string): string[] {
   return schemes.map((scheme) => `${scheme}://${address}`)
 }
 
+/**
+ * True for an address on the own network, where apps make their own
+ * certificates. On the internet, a certificate that cannot be verified is a
+ * warning sign, so there a person has to decide.
+ */
+export function isOwnNetwork(host: string): boolean {
+  if (!host.includes('.')) return true // `localhost`, or a name only the own network knows
+  if (/\.(local|lan|home|internal|localdomain|home\.arpa)$/.test(host)) return true
+  return /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\.[\d.]+$/.test(host)
+}
+
 // More useful to report than the failure of the other scheme.
 const WEAK_REASONS = new Set<FailureReason>(['protocol', 'closed', 'refused', 'unknown'])
 
@@ -182,7 +193,7 @@ export async function inspectAddress(
         return { ok: true, app: describe(url, page, allowSelfSigned) }
       } catch (error) {
         const reason = classifyError(error)
-        if (reason === 'certificate' && !allowSelfSigned) continue
+        if (reason === 'certificate' && !allowSelfSigned && isOwnNetwork(url.hostname)) continue
         if (failure === undefined || WEAK_REASONS.has(failure)) failure = reason
         break
       }
