@@ -87,23 +87,47 @@ export interface AppEntry {
 }
 
 export function entryName(entry: AppEntry): string {
-  return entry.name?.trim() || entry.url || 'App without a name'
+  return (
+    (typeof entry.name === 'string' && entry.name.trim()) || entryUrl(entry) || 'App without a name'
+  )
+}
+
+export function entryUrl(entry: AppEntry): string {
+  return typeof entry.url === 'string' ? entry.url : ''
+}
+
+/** The apps in the plugin's settings. */
+export function readEntries(configuration: unknown): AppEntry[] {
+  const apps = (configuration as { apps?: unknown } | null | undefined)?.apps
+  // Something that is not an app keeps its place, so that the others keep theirs.
+  return Array.isArray(apps)
+    ? apps.map((entry: unknown) => (typeof entry === 'object' && entry ? (entry as AppEntry) : {}))
+    : []
 }
 
 interface PluginOptions {
-  configuration?: { apps?: AppEntry[]; [other: string]: unknown }
+  configuration?: Record<string, unknown>
   [other: string]: unknown
 }
 
-export async function loadEntries(signal?: AbortSignal): Promise<AppEntry[]> {
-  const options = await readJson<PluginOptions>(`${PLUGIN_PATH}/config`, signal ? { signal } : {})
-  return options.configuration?.apps ?? []
+function loadOptions(signal?: AbortSignal): Promise<PluginOptions> {
+  return readJson<PluginOptions>(`${PLUGIN_PATH}/config`, signal ? { signal } : {})
 }
 
+export async function loadEntries(signal?: AbortSignal): Promise<AppEntry[]> {
+  return readEntries((await loadOptions(signal)).configuration)
+}
+
+/** Somebody else has changed the apps since they were loaded. */
+export class ChangedElsewhereError extends Error {}
+
 /** Save the apps. The server then restarts this plugin, and only this one. */
-export async function saveEntries(apps: AppEntry[]): Promise<void> {
-  // Read again, so that a switch changed elsewhere in the meantime is kept.
-  const options = await readJson<PluginOptions>(`${PLUGIN_PATH}/config`, {})
+export async function saveEntries(apps: AppEntry[], loaded: AppEntry[]): Promise<void> {
+  // Read again, to keep other settings and not to overwrite somebody's changes.
+  const options = await loadOptions()
+  if (JSON.stringify(readEntries(options.configuration)) !== JSON.stringify(loaded)) {
+    throw new ChangedElsewhereError()
+  }
   await post('/config', { ...options, configuration: { ...options.configuration, apps } })
 }
 

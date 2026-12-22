@@ -143,8 +143,8 @@ const AppPanel: React.FC = () => {
     saveShare(next)
   }
 
-  const save = async (entries: AppEntry[]): Promise<void> => {
-    await saveEntries(entries)
+  const save = async (entries: AppEntry[], loaded: AppEntry[]): Promise<void> => {
+    await saveEntries(entries, loaded)
     await reloadAfterRestart()
   }
 

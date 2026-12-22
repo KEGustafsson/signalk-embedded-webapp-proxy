@@ -1,6 +1,6 @@
 import React from 'react'
 import type { FailureReason } from '../shared/failure'
-import { entryName, fetchSignalKApps, findApps, inspect, type AppEntry } from './api'
+import { entryName, entryUrl, fetchSignalKApps, findApps, inspect, type AppEntry } from './api'
 import { suggestAppPath } from './appPath'
 import { AppBadge } from './icons'
 import { Problem } from './Problem'
@@ -12,7 +12,7 @@ interface AddAppProps {
 }
 
 /** The part of an address that tells apps apart. `localhost` is this device, like 127.0.0.1. */
-function origin(url = ''): string {
+function origin(url: string): string {
   try {
     const { hostname, port, protocol } = new URL(url)
     const host = hostname === 'localhost' ? '127.0.0.1' : hostname
@@ -75,7 +75,7 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
     if (found === 'searching') return <p role="status">Searching…</p>
     if (found === 'failed') return <p>The search did not work. Reload the page to try again.</p>
     const fresh = found.filter(
-      (entry) => !apps.some((app) => origin(app.url) === origin(entry.url)),
+      (entry) => !apps.some((app) => origin(entryUrl(app)) === origin(entryUrl(entry))),
     )
     if (fresh.length === 0) return <p>{nothing}</p>
     return (

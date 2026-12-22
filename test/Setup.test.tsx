@@ -41,7 +41,10 @@ function serve(url: string, init?: RequestInit): Promise<unknown> {
     case `${PLUGIN}/apps`:
       if (restarting-- > 0) return answer({}, 503)
       return answer(
-        options.configuration.apps.map((app, index) => ({ ...app, index, id: app.url })),
+        // Like the plugin, which skips entries it cannot use.
+        options.configuration.apps.flatMap((app, index) =>
+          typeof app?.url === 'string' ? [{ ...app, index, id: app.url }] : [],
+        ),
       )
     case `${PLUGIN}/find`:
       return found ? answer(found) : answer({}, 500)
@@ -134,6 +137,17 @@ describe('the list of apps to set up', () => {
     expect(within(screen.getByRole('list')).getAllByRole('link')).toHaveLength(2)
   })
 
+  it('does not overwrite what was changed on another device', async () => {
+    const elsewhere = [...saved(), { name: 'InfluxDB', url: 'http://127.0.0.1:8086/' }]
+    options.configuration.apps = elsewhere
+    await press('Remove Portainer')
+    expect(saved()).toEqual(elsewhere)
+    expect(screen.getByRole('alert')).toHaveTextContent('changed on another device')
+    // Now based on the new list, it works.
+    await press('Remove InfluxDB')
+    expect(savedNames()).toEqual(['Grafana', 'Portainer', 'NAS'])
+  })
+
   it('leads back to the apps, which are up to date', async () => {
     await press('Remove Portainer')
     await press('Back')
@@ -143,6 +157,19 @@ describe('the list of apps to set up', () => {
       expect.stringContaining('NAS'),
     ])
   })
+})
+
+it('copes with a damaged settings file, and lets the user clean it up', async () => {
+  options.configuration.apps = [
+    null,
+    { name: 5, url: 7 },
+    ...saved().slice(0, 2),
+  ] as unknown as AppEntry[]
+  await openSetup()
+  expect(screen.getAllByText('App without a name')).toHaveLength(2)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove App without a name' })[0]!)
+  await settle()
+  expect(savedNames()).toEqual([5, 'Grafana', 'Portainer'])
 })
 
 describe('adding an app', () => {
@@ -173,6 +200,18 @@ describe('adding an app', () => {
       appPath: 'node-red',
     })
     expect(screen.getByRole('heading', { name: 'Your apps' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/^Node-RED was added.$/)
+  })
+
+  it('says when a certificate is trusted without being verified', async () => {
+    inspected = {
+      ok: true,
+      app: { name: 'NAS', url: 'https://10.0.0.5/', allowSelfSigned: true, rewritePaths: true },
+    }
+    await add()
+    type(/Address of the app/, '10.0.0.5')
+    await press('Add')
+    expect(screen.getByRole('status')).toHaveTextContent('certificate cannot be verified')
   })
 
   it('explains why an address does not work, and allows to add it anyway', async () => {
@@ -281,6 +320,19 @@ describe('changing an app', () => {
       url: 'https://10.0.0.5/',
       allowSelfSigned: true,
     })
+  })
+
+  it('drops the icon that belonged to the old address', async () => {
+    options.configuration.apps[0]!.icon = '/old/icon.png'
+    inspected = { ok: true, app: { name: 'x', url: 'http://10.0.0.5/' } }
+    await change('Grafana')
+    type('Name', 'Graphs')
+    await press('Save')
+    expect(saved()[0]).toHaveProperty('icon', '/old/icon.png')
+    await press('Change Graphs')
+    type('Address', '10.0.0.5')
+    await press('Save')
+    expect(saved()[0]).not.toHaveProperty('icon')
   })
 
   it('can save an address that does not answer yet', async () => {

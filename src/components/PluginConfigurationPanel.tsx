@@ -1,10 +1,10 @@
 import React from 'react'
-import type { AppEntry } from './api'
+import { readEntries } from './api'
 import { Setup } from './Setup'
 import { STYLES } from './styles'
 
 interface PluginConfigurationPanelProps {
-  configuration?: { apps?: AppEntry[]; [other: string]: unknown } | null
+  configuration?: Record<string, unknown> | null
   save: (configuration: object) => void
 }
 
@@ -16,7 +16,7 @@ const PluginConfigurationPanel: React.FC<PluginConfigurationPanelProps> = ({
   <div className="ewp">
     <style>{STYLES}</style>
     <Setup
-      load={() => Promise.resolve(configuration?.apps ?? [])}
+      load={() => Promise.resolve(readEntries(configuration))}
       save={(apps) => {
         save({ ...configuration, apps })
         return Promise.resolve()

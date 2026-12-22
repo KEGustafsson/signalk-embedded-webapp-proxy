@@ -1677,7 +1677,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
       router.get('/apps/:index/icon', (req: Request, res: Response): void => {
         const app = currentApps[resolveAppIndex(firstHeaderValue(req.params['index']), currentApps)]
-        if (!app || app.localPath) {
+        // A panel with an outdated list must not keep this app's icon as that of another.
+        const version = req.query['v']
+        if (!app || app.localPath || (version !== undefined && version !== appIdentity(app))) {
           res.status(404).end()
           return
         }

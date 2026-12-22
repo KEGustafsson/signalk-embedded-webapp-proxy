@@ -1,7 +1,7 @@
 import React from 'react'
 import { MAX_APPS } from '../shared/setup'
 import { AddApp } from './AddApp'
-import { entryName, type AppEntry } from './api'
+import { ChangedElsewhereError, entryName, entryUrl, type AppEntry } from './api'
 import { EditApp } from './EditApp'
 import { AppBadge, Icon } from './icons'
 
@@ -9,7 +9,8 @@ type View = { name: 'list' } | { name: 'add' } | { name: 'edit'; index: number }
 
 interface SetupProps {
   load: (signal: AbortSignal) => Promise<AppEntry[]>
-  save: (apps: AppEntry[]) => Promise<void>
+  /** Gets the list that the change is based on, too. */
+  save: (apps: AppEntry[], loaded: AppEntry[]) => Promise<void>
   /** Missing where the page around this one already has a way back. */
   onClose?: () => void
 }
@@ -21,6 +22,7 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
   const [removed, setRemoved] = React.useState<{ entry: AppEntry; index: number } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState('')
+  const [added, setAdded] = React.useState<AppEntry | null>(null)
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -41,11 +43,20 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
   const change = async (next: AppEntry[]): Promise<boolean> => {
     setBusy(true)
     setProblem('')
+    setAdded(null)
     try {
-      await save(next)
+      await save(next, apps ?? [])
       setApps(next)
       return true
-    } catch {
+    } catch (error) {
+      if (error instanceof ChangedElsewhereError) {
+        setApps(await load(new AbortController().signal).catch(() => apps))
+        goTo({ name: 'list' })
+        setProblem(
+          'The apps were changed on another device. This is the new list. Please make your change again.',
+        )
+        return false
+      }
       setProblem('The change could not be saved. Check the connection to Signal K and try again.')
       return false
     } finally {
@@ -55,6 +66,7 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
 
   const goTo = (next: View): void => {
     setRemoved(null)
+    setAdded(null)
     setProblem('')
     setView(next)
   }
@@ -78,7 +90,9 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
           busy={busy}
           onAdd={(entry) =>
             void change([...apps, entry]).then((saved) => {
-              if (saved) goTo({ name: 'list' })
+              if (!saved) return
+              goTo({ name: 'list' })
+              setAdded(entry)
             })
           }
         />
@@ -118,6 +132,13 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
   return (
     <Screen title="Your apps" onBack={onClose}>
       {message}
+      {added && (
+        <div className="ewp-message" role="status">
+          {entryName(added)} was added.
+          {added.allowSelfSigned &&
+            ' Its certificate cannot be verified. It is trusted because the app is on your own network.'}
+        </div>
+      )}
       {removed && (
         <div className="ewp-message ewp-undo" role="status">
           {entryName(removed.entry)} was removed.
@@ -147,7 +168,7 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
                 <span className="ewp-row-text">
                   <span className="ewp-row-name">{name}</span>
                   <span className="ewp-row-address">
-                    {entry.url?.startsWith('/') ? 'Signal K webapp' : entry.url}
+                    {entryUrl(entry).startsWith('/') ? 'Signal K webapp' : entryUrl(entry)}
                   </span>
                 </span>
                 <button

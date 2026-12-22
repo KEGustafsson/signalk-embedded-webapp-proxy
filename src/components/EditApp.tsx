@@ -1,6 +1,6 @@
 import React from 'react'
 import type { FailureReason } from '../shared/failure'
-import { inspect, type AppEntry } from './api'
+import { entryUrl, inspect, type AppEntry } from './api'
 import { isAppPathTaken } from './appPath'
 import { Problem } from './Problem'
 
@@ -21,7 +21,7 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
   const [problem, setProblem] = React.useState<FailureReason | 'invalid' | null>(null)
 
   const set = (change: Partial<AppEntry>): void => setDraft({ ...draft, ...change })
-  const isSignalK = draft.url?.trim().startsWith('/') ?? false
+  const isSignalK = entryUrl(draft).trim().startsWith('/')
   const link = draft.appPath?.trim() ?? ''
   const linkProblem =
     link !== '' && !LINK_NAME.test(link)
@@ -33,19 +33,26 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
   const timeoutProblem = Number.isFinite(timeout) && timeout >= 0 ? '' : 'Type a number.'
 
   const complete = (change: Partial<AppEntry> = {}): AppEntry => {
-    const { appPath: _appPath, ...rest } = { ...draft, ...change }
-    return { ...rest, timeout, ...(link ? { appPath: link } : {}) }
+    const { appPath: _appPath, icon, ...rest } = { ...draft, ...change }
+    // The icon was found together with the old address.
+    const keepsIcon = icon !== undefined && entryUrl(draft) === entryUrl(entry)
+    return {
+      ...rest,
+      timeout,
+      ...(link ? { appPath: link } : {}),
+      ...(keepsIcon ? { icon } : {}),
+    }
   }
 
   const save = async (): Promise<void> => {
     setProblem(null)
-    if (draft.url === entry.url) {
+    if (entryUrl(draft) === entryUrl(entry)) {
       onSave(complete())
       return
     }
     setChecking(true)
     try {
-      const result = await inspect(draft.url ?? '')
+      const result = await inspect(entryUrl(draft))
       if (result.ok) {
         const { url, allowSelfSigned, rewritePaths } = result.app
         onSave(complete({ url, allowSelfSigned, rewritePaths }))
@@ -68,7 +75,7 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
         <span className="ewp-label">Name</span>
         <input
           className="ewp-input"
-          value={draft.name ?? ''}
+          value={typeof draft.name === 'string' ? draft.name : ''}
           onChange={(event) => set({ name: event.target.value })}
         />
       </label>
@@ -76,7 +83,7 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
         <span className="ewp-label">Address</span>
         <input
           className="ewp-input"
-          value={draft.url ?? ''}
+          value={entryUrl(draft)}
           onChange={(event) => set({ url: event.target.value })}
           inputMode="url"
           autoCapitalize="none"

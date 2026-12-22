@@ -118,6 +118,10 @@ describe('routes', () => {
     const before = (await readApps())[0]!['icon']
     start({ name: 'B', url: 'http://127.0.0.1:2' })
     expect((await readApps())[0]!['icon']).not.toBe(before)
+    // The old address must not show the icon of the new app.
+    start({ name: 'Grafana', url: appUrl })
+    expect((await fetch(`${base}${String(before)}`)).status).toBe(404)
+    expect(iconRequests).toBe(0)
   })
 
   it('has no icon for an unknown app or one that is not running', async () => {
