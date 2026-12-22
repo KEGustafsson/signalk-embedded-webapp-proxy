@@ -40,7 +40,9 @@ function serve(url: string, init?: RequestInit): Promise<unknown> {
       return answer(options)
     case `${PLUGIN}/apps`:
       if (restarting-- > 0) return answer([])
-      return answer(options.configuration.apps.map((app, index) => ({ ...app, index })))
+      return answer(
+        options.configuration.apps.map((app, index) => ({ ...app, index, id: app.url })),
+      )
     case `${PLUGIN}/find`:
       return found ? answer(found) : answer({}, 500)
     case `${PLUGIN}/inspect`:

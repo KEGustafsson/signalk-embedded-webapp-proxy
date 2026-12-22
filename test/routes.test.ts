@@ -121,13 +121,14 @@ describe('routes', () => {
       await expect(readApps()).resolves.toEqual([
         {
           index: 0,
+          id: expect.any(String) as string,
           name: 'Freeboard',
           localPath: '/@signalk/freeboard-sk/',
           icon: '/@signalk/freeboard-sk/i.png',
         },
       ])
       const status = await fetch(`${base}${PLUGIN}/status`)
-      await expect(status.json()).resolves.toEqual([{ index: 0, online: true }])
+      await expect(status.json()).resolves.toMatchObject([{ index: 0, online: true }])
       expect(plugin.statusMessage!()).toBe('Proxying to: /@signalk/freeboard-sk/')
     })
 

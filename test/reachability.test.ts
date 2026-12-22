@@ -15,7 +15,11 @@ function listen(server: net.Server): Promise<number> {
   )
 }
 
-const target = (url: string): ProbeTarget => ({ url, allowSelfSigned: false })
+const target = (url: string): ProbeTarget & { id: string } => ({
+  id: `id of ${url}`,
+  url,
+  allowSelfSigned: false,
+})
 
 describe('classifyError', () => {
   it.each([
@@ -111,8 +115,8 @@ describe('createStatusChecker', () => {
     )
     const check = createStatusChecker([target('http://a'), null, target('http://b')], probeApp)
     await expect(check()).resolves.toEqual([
-      { index: 0, online: true },
-      { index: 2, online: false, reason: 'refused' },
+      { index: 0, id: 'id of http://a', online: true },
+      { index: 2, id: 'id of http://b', online: false, reason: 'refused' },
     ])
   })
 

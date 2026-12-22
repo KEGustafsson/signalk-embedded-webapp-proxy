@@ -4,17 +4,13 @@ import { ERROR_HEADER, isPageLoad, sendError, unreachableAnswer } from '../src/e
 const request = (headers: Record<string, string>, method = 'GET'): IncomingMessage =>
   ({ method, headers }) as unknown as IncomingMessage
 
-const PAGE = { accept: 'text/html,application/xhtml+xml' }
+const HTML = { accept: 'text/html,application/xhtml+xml' }
+// What browsers send for a page on plain http, where Sec-Fetch-Dest is missing.
+const PAGE = { ...HTML, 'upgrade-insecure-requests': '1' }
 
 function answerTo(req: IncomingMessage, name = 'Grafana') {
   const res = { writeHead: jest.fn(), end: jest.fn() }
-  const answer = unreachableAnswer(
-    name,
-    'http://127.0.0.1:3000',
-    'refused',
-    'connect ECONNREFUSED 127.0.0.1:3000',
-  )
-  sendError(req, res as unknown as ServerResponse, answer)
+  sendError(req, res as unknown as ServerResponse, unreachableAnswer(name, 'refused'))
   const [status, headers] = res.writeHead.mock.calls[0] as [number, Record<string, string>]
   return { status, headers, body: (res.end.mock.calls[0] as [string])[0] }
 }
@@ -22,12 +18,13 @@ function answerTo(req: IncomingMessage, name = 'Grafana') {
 describe('isPageLoad', () => {
   it('is true for a browser opening a page or a frame', () => {
     expect(isPageLoad(request(PAGE))).toBe(true)
-    expect(isPageLoad(request({ ...PAGE, 'sec-fetch-dest': 'iframe' }))).toBe(true)
+    expect(isPageLoad(request({ ...HTML, 'sec-fetch-dest': 'iframe' }))).toBe(true)
   })
 
   it('is false for background requests, even if they accept HTML', () => {
     expect(isPageLoad(request({ accept: '*/*' }))).toBe(false)
-    expect(isPageLoad(request({ ...PAGE, 'sec-fetch-dest': 'empty' }))).toBe(false)
+    expect(isPageLoad(request(HTML))).toBe(false)
+    expect(isPageLoad(request({ ...HTML, 'sec-fetch-dest': 'empty' }))).toBe(false)
     expect(isPageLoad(request(PAGE, 'POST'))).toBe(false)
   })
 })
@@ -39,7 +36,7 @@ describe('sendError', () => {
     expect(headers['Content-Type']).toContain('text/html')
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
-    expect(body).toContain('http://127.0.0.1:3000: connect ECONNREFUSED')
+    expect(body).toContain('data-code="refused"')
   })
 
   it('runs its own script and nothing else', () => {
@@ -55,7 +52,7 @@ describe('sendError', () => {
     expect(body).toContain('&#60;img')
   })
 
-  it('answers programs with JSON, without the technical details', () => {
+  it('answers programs with JSON', () => {
     const { status, headers, body } = answerTo(request({ accept: 'application/json' }))
     expect(status).toBe(502)
     expect(JSON.parse(body)).toEqual({ error: 'Application is not reachable', reason: 'refused' })

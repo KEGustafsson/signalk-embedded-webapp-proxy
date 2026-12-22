@@ -6,6 +6,8 @@ const PLUGIN_PATH = `/plugins/${PLUGIN_ID}`
 
 export interface AppInfo {
   index: number
+  /** Stays the same only as long as the app leads to the same place. */
+  id: string
   name: string
   appPath?: string
   /** Set for a webapp of this Signal K server, which is opened without the proxy. */
@@ -14,8 +16,8 @@ export interface AppInfo {
 }
 
 export type AppStatus =
-  | { index: number; online: true }
-  | { index: number; online: false; reason: FailureReason }
+  | { index: number; id: string; online: true }
+  | { index: number; id: string; online: false; reason: FailureReason }
 
 /** Identifies an app in page addresses and in saved preferences. */
 export function appKey(app: AppInfo): string {

@@ -77,31 +77,29 @@ export function probe(target: ProbeTarget, timeoutMs = PROBE_TIMEOUT_MS): Promis
   }).catch((err: unknown) => ({ online: false, reason: classifyError(err) }))
 }
 
-export type AppStatus = { index: number } & ProbeResult
+export type StatusTarget = ProbeTarget & {
+  id: string
+  /** A webapp of this Signal K server is there as long as the server is. */
+  isLocal?: boolean
+}
 
-/** `'local'` is a webapp of this Signal K server, which is there as long as the server is. */
-export type StatusTarget = ProbeTarget | 'local' | null
+export type AppStatus = { index: number; id: string } & ProbeResult
 
 /**
  * Report which apps are reachable. Null targets are configuration entries that
  * failed validation; they are left out, and the others keep their index.
  */
 export function createStatusChecker(
-  targets: StatusTarget[],
+  targets: (StatusTarget | null)[],
   probeApp: (target: ProbeTarget) => Promise<ProbeResult> = probe,
 ): () => Promise<AppStatus[]> {
+  const check = (target: StatusTarget): Promise<ProbeResult> =>
+    target.isLocal ? Promise.resolve({ online: true }) : probeApp(target)
   let latest: { at: number; result: Promise<AppStatus[]> } | null = null
   return () => {
     if (!latest || Date.now() - latest.at > STATUS_CACHE_MS) {
       const checks = targets.flatMap((target, index) =>
-        target
-          ? [
-              (target === 'local'
-                ? Promise.resolve({ online: true as const })
-                : probeApp(target)
-              ).then((result) => ({ index, ...result })),
-            ]
-          : [],
+        target ? [check(target).then((result) => ({ index, id: target.id, ...result }))] : [],
       )
       latest = { at: Date.now(), result: Promise.all(checks) }
     }

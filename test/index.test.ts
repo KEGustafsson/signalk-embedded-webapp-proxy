@@ -56,10 +56,14 @@ function oneApp(overrides: Record<string, unknown> = {}): object {
   return { apps: [{ name: 'Test App', url: 'http://localhost:9000', ...overrides }] }
 }
 
-/** Leaves out the generated icon address, which most tests are not about. */
-function withoutIcons(res: Response): unknown {
+const UNUSABLE_PAGE: unknown = expect.objectContaining({
+  'X-Embedded-Webapp-Proxy-Error': 'unusable-page',
+})
+
+/** The list of apps without generated ids and icon addresses, which most tests are not about. */
+function listedApps(res: Response): unknown {
   const list = (res.json as jest.Mock).mock.calls[0][0] as Record<string, unknown>[]
-  return list.map(({ icon: _icon, ...app }) => app)
+  return list.map(({ id: _id, icon: _icon, ...app }) => app)
 }
 
 type ProxyReqFn = (proxyReq: { setHeader: jest.Mock; once: jest.Mock }, req: unknown) => void
@@ -69,7 +73,7 @@ function mockErrorResponse(): Response {
   return { writeHead: jest.fn(), end: jest.fn() } as unknown as Response
 }
 
-function errorBody(res: Response): Record<string, unknown> {
+function errorBody(res: { end: unknown }): Record<string, unknown> {
   return JSON.parse((res.end as jest.Mock).mock.calls[0][0] as string) as Record<string, unknown>
 }
 
@@ -826,9 +830,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           ),
         )
       try {
-        plugin.start(oneApp({ url: `http://127.0.0.1:${port}/app/` }), jest.fn())
+        plugin.start(oneApp({ url: `http://127.0.0.1:${port}/app//` }), jest.fn())
         plugin.registerWithRouter!(mockRouter)
-        await expect(readStatus()).resolves.toEqual([{ index: 0, online: true }])
+        await expect(readStatus()).resolves.toEqual([
+          { index: 0, id: expect.any(String) as string, online: true },
+        ])
         void plugin.stop()
         await expect(readStatus()).resolves.toEqual([])
       } finally {
@@ -841,7 +847,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const handler = registeredGetHandlers.get('/apps')!
       const mockRes = { json: jest.fn() } as unknown as Response
       handler({} as Request, mockRes)
-      expect(withoutIcons(mockRes)).toEqual([])
+      expect(listedApps(mockRes)).toEqual([])
     })
 
     it('/apps returns configured app list after start', () => {
@@ -859,7 +865,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const handler = registeredGetHandlers.get('/apps')!
       const mockRes = { json: jest.fn() } as unknown as Response
       handler({} as Request, mockRes)
-      expect(withoutIcons(mockRes)).toEqual([
+      expect(listedApps(mockRes)).toEqual([
         { index: 0, name: 'Portainer', appPath: 'portainer' },
         { index: 1, name: 'Grafana' },
       ])
@@ -888,7 +894,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const appsHandler = registeredGetHandlers.get('/apps')!
       const appsRes = { json: jest.fn() } as unknown as Response
       appsHandler({} as Request, appsRes)
-      expect(withoutIcons(appsRes)).toEqual([
+      expect(listedApps(appsRes)).toEqual([
         { index: 0, name: 'A' },
         { index: 2, name: 'C' },
       ])
@@ -932,7 +938,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const appsHandler = registeredGetHandlers.get('/apps')!
       const appsRes = { json: jest.fn() } as unknown as Response
       appsHandler({} as Request, appsRes)
-      expect(withoutIcons(appsRes)).toEqual([
+      expect(listedApps(appsRes)).toEqual([
         { index: 0, name: 'A' },
         { index: 2, name: 'C' },
       ])
@@ -1758,9 +1764,15 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(mockError).toHaveBeenCalledTimes(1)
         pageFor(pageLoad, new Error('something else'))
         expect(mockError).toHaveBeenCalledTimes(2)
+        pageFor(pageLoad, refused) // in turns with the other one
+        expect(mockError).toHaveBeenCalledTimes(2)
         now.mockReturnValue(60_000)
         pageFor(pageLoad, new Error('something else'))
         expect(mockError).toHaveBeenCalledTimes(3)
+        for (let i = 0; i < 30; i++) pageFor(pageLoad, new Error(`error ${i}`))
+        expect(mockError).toHaveBeenCalledTimes(33)
+        pageFor(pageLoad, new Error('error 29'))
+        expect(mockError).toHaveBeenCalledTimes(33)
         now.mockRestore()
       })
 
@@ -3080,8 +3092,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       await endPromise
 
-      expect(mockRes.writeHead).toHaveBeenCalledWith(502, { 'Content-Type': 'text/plain' })
-      expect(mockRes.end).toHaveBeenCalledWith('Bad Gateway: response too large to rewrite')
+      expect(mockRes.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
+      expect(errorBody(mockRes)['error']).toBe('Bad Gateway: response too large to rewrite')
     })
 
     it('returns 502 when gzip decompression of HTML fails', async () => {
@@ -3116,8 +3128,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       await endPromise
 
-      expect(mockRes.writeHead).toHaveBeenCalledWith(502, { 'Content-Type': 'text/plain' })
-      expect(mockRes.end).toHaveBeenCalledWith('Bad Gateway: decompression error')
+      expect(mockRes.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
+      expect(errorBody(mockRes)['error']).toBe('Bad Gateway: decompression error')
     })
 
     it('returns 502 when proxyRes source stream errors during HTML decompression', async () => {
@@ -3151,8 +3163,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       await endPromise
 
-      expect(mockRes.writeHead).toHaveBeenCalledWith(502, { 'Content-Type': 'text/plain' })
-      expect(mockRes.end).toHaveBeenCalledWith('Bad Gateway: upstream error')
+      expect(mockRes.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
+      expect(errorBody(mockRes)['error']).toBe('Bad Gateway: upstream error')
     })
 
     it('forwards X-Forwarded-Host from the incoming Host header', () => {
@@ -3211,7 +3223,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         body: zlib.brotliCompressSync(big),
       })
 
-      expect(res.writeHead).toHaveBeenCalledWith(502, { 'Content-Type': 'text/plain' })
+      expect(res.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
     })
 
     it('streams through (does not rewrite) HTML declared as a non-UTF-8 charset', async () => {
@@ -3402,7 +3414,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const h = getHandlers.get('/apps')!
       const mockRes = { json: jest.fn() } as unknown as Response
       h({} as Request, mockRes)
-      expect(withoutIcons(mockRes)).toEqual([{ index: 0, name: 'P', appPath: 'portainer' }])
+      expect(listedApps(mockRes)).toEqual([{ index: 0, name: 'P', appPath: 'portainer' }])
     })
   })
 })
