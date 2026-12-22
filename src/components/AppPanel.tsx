@@ -2,7 +2,7 @@ import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
 import { appKey, appRef, loadEntries, saveEntries, type AppEntry, type AppInfo } from './api'
-import { useApps } from './apps'
+import { useApps, useOpenApp } from './apps'
 import { Home } from './Home'
 import { Icon } from './icons'
 import { useFullScreen, usePanelHeight } from './layout'
@@ -33,6 +33,7 @@ const AppPanel: React.FC = () => {
   const [running, setRunning] = React.useState<string[]>([])
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
+  const [closed, setClosed] = React.useState<string | null>(null)
   const { current: currentKey, open, replace } = useNavigation()
   const fullScreen = useFullScreen(root)
   const height = usePanelHeight(root, fullScreen.active)
@@ -46,7 +47,22 @@ const AppPanel: React.FC = () => {
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
 
-  const current = apps.find((app) => appKey(app) === currentKey)
+  const { app: current, gone } = useOpenApp(apps, currentKey)
+
+  React.useEffect(() => {
+    if (!gone) return
+    setClosed(gone.name)
+    replace(null)
+  }, [gone, replace])
+
+  React.useEffect(() => {
+    // Apps that are gone must not take up room among the running ones.
+    const refs = new Set(apps.map(appRef))
+    setRunning((running) =>
+      running.every((ref) => refs.has(ref)) ? running : running.filter((ref) => refs.has(ref)),
+    )
+  }, [apps])
+
   const shown = current && appRef(current)
   const settingUp = currentKey === SETUP
   const status = useStatus(apps.length > 0 && !current && !settingUp)
@@ -55,6 +71,7 @@ const AppPanel: React.FC = () => {
     if (shown === undefined) return
     setRunning((refs) => [shown, ...refs.filter((ref) => ref !== shown)].slice(0, MAX_RUNNING_APPS))
     setBarShown(false)
+    setClosed(null)
   }, [shown])
 
   React.useEffect(() => {
@@ -134,6 +151,7 @@ const AppPanel: React.FC = () => {
       <Home
         apps={apps}
         status={status}
+        closed={closed}
         onOpen={open}
         onSetup={() => open(SETUP)}
         onExitFullScreen={fullScreen.active ? fullScreen.toggle : undefined}

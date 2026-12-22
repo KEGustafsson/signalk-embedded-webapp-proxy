@@ -147,6 +147,24 @@ describe('the script of the error page', () => {
     expect(state.textContent).toContain('settings of this app were changed')
   })
 
+  it('stays with its app while the plugin restarts', async () => {
+    open('refused', 'id-1')
+    answers = ['not-started', null]
+    await tick()
+    expect(reload).not.toHaveBeenCalled()
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops when its app has been removed', async () => {
+    open('refused', 'id-1')
+    answers = ['unknown-app', null]
+    await tick()
+    await tick()
+    expect(reload).not.toHaveBeenCalled()
+    expect(requests).toHaveLength(1)
+  })
+
   it('leaves the decision to the browser when the user tries again', () => {
     open('refused', 'id-1')
     click()
