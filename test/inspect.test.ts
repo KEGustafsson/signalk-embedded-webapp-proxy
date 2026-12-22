@@ -132,15 +132,14 @@ describe('with a running app', () => {
     await expect(inspect()).resolves.toEqual({ ok: false, reason: 'no-page' })
   })
 
-  it('does not follow a redirect to a blocked host', async () => {
+  it('does not follow a redirect to another host', async () => {
     const visited: string[] = []
     handler = (req, res) => {
-      visited.push(req.url ?? '')
-      res.writeHead(302, { location: 'http://169.254.169.254/latest' }).end()
+      visited.push(`${req.headers.host} ${req.url}`)
+      res.writeHead(302, { location: `http://localhost:${port}/elsewhere` }).end()
     }
-    const result = await inspectAddress(`127.0.0.1:${port}`, (host) => host === '127.0.0.1')
-    expect(result.ok).toBe(true)
-    expect(visited).toEqual(['/'])
+    await expect(inspect()).resolves.toMatchObject({ ok: true, app: { name: '127.0.0.1' } })
+    expect(visited).toEqual([`127.0.0.1:${port} /`])
   })
 
   it('stops at an endless redirect', async () => {
@@ -159,8 +158,7 @@ describe('with a running app', () => {
   })
 
   describe('icons', () => {
-    const icon = (): ReturnType<typeof fetchIcon> =>
-      fetchIcon(`http://127.0.0.1:${port}/`, false, anyHost)
+    const icon = (): ReturnType<typeof fetchIcon> => fetchIcon(`http://127.0.0.1:${port}/`, false)
 
     it('returns the icon the page names', async () => {
       handler = (req, res) => {
@@ -178,8 +176,18 @@ describe('with a running app', () => {
       await expect(icon()).resolves.toBeNull()
     })
 
+    it('is not fetched from another host', async () => {
+      const asked: (string | undefined)[] = []
+      handler = (req, res) => {
+        asked.push(req.url)
+        html(`<link rel="icon" href="http://localhost:${port}/i.png">`)(req, res)
+      }
+      await expect(icon()).resolves.toBeNull()
+      expect(asked).toEqual(['/'])
+    })
+
     it('has none for an app that is not running', async () => {
-      await expect(fetchIcon('http://127.0.0.1:1/', false, anyHost)).resolves.toBeNull()
+      await expect(fetchIcon('http://127.0.0.1:1/', false)).resolves.toBeNull()
     })
   })
 })

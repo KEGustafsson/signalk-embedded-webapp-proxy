@@ -292,6 +292,15 @@ describe('changing an app', () => {
     expect(saved()[0]!.url).toBe('http://10.0.0.9')
   })
 
+  it('does not save a path that leads nowhere', async () => {
+    inspected = { ok: false, reason: 'invalid' }
+    await change('Grafana')
+    type('Address', '//somewhere')
+    await press('Save')
+    expect(screen.getByRole('alert')).toHaveTextContent('does not look like the address')
+    expect(saved()[0]!.url).toBe('http://127.0.0.1:3001/')
+  })
+
   it('shows the wait in seconds', async () => {
     await change('NAS')
     expect(screen.getByLabelText(/Longest wait/)).toHaveValue('1.5')

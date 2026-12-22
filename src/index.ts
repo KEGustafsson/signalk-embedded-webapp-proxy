@@ -14,7 +14,7 @@ import {
   unusablePageAnswer,
 } from './error-page'
 import { fetchIcon, findApps, inspectAddress, type AppIcon } from './inspect'
-import { MAX_APPS } from './shared/setup'
+import { MAX_APPS, type InspectResult } from './shared/setup'
 import { classifyError, createStatusChecker, type AppStatus } from './reachability'
 
 interface ServerAPIWithServer extends ServerAPI {
@@ -622,6 +622,14 @@ function readLocalPath(raw: string): string | null {
   if (url.origin !== 'http://localhost') return null
   if (url.pathname.startsWith(`${PLUGIN_PATH_PREFIX}/`)) return null
   return `${url.pathname}${url.search}${url.hash}`
+}
+
+/** The settings of a webapp of this Signal K server, from its path. */
+function inspectLocalPath(typed: string): InspectResult {
+  const url = readLocalPath(typed)
+  if (url === null) return { ok: false, reason: 'invalid' }
+  const name = url.split(/[?#]/)[0]!.split('/').filter(Boolean).at(-1) ?? 'Signal K'
+  return { ok: true, app: { name, url, allowSelfSigned: false, rewritePaths: false } }
 }
 
 /**
@@ -1330,7 +1338,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
   function readIcon(appConfig: AppConfig): Promise<AppIcon | null> {
     const cached = icons.get(appConfig)
     if (cached && cached.until > Date.now()) return cached.icon
-    const icon = fetchIcon(`${buildTarget(appConfig)}/`, appConfig.allowSelfSigned, isValidHost)
+    const icon = fetchIcon(`${buildTarget(appConfig)}/`, appConfig.allowSelfSigned)
     const entry = { until: Date.now() + ICON_CACHE_MS, icon }
     icons.set(appConfig, entry)
     void icon.then((found) => {
@@ -1668,12 +1676,12 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
       // Work out the settings of the app at an address a person typed.
       router.post('/inspect', (req: Request, res: Response): void => {
-        const address = (req.body as { address?: unknown } | undefined)?.address
-        void (
-          typeof address === 'string' && address.length <= 2048
-            ? inspectAddress(address, isValidHost)
-            : Promise.resolve({ ok: false, reason: 'invalid' })
-        ).then((result) => res.json(result))
+        const typed = (req.body as { address?: unknown } | undefined)?.address
+        const address = typeof typed === 'string' && typed.length <= 2048 ? typed.trim() : ''
+        const result = address.startsWith('/')
+          ? Promise.resolve(inspectLocalPath(address))
+          : inspectAddress(address, isValidHost)
+        void result.then((answer) => res.json(answer))
       })
 
       // Look for apps on this device. Signal K itself is not one of them.

@@ -82,6 +82,21 @@ describe('routes', () => {
     await expect(post('/inspect', body)).resolves.toEqual({ ok: false, reason: 'invalid' })
   })
 
+  it('accepts the path of a webapp of this server', async () => {
+    await expect(post('/inspect', { address: ' /@signalk/freeboard-sk/ ' })).resolves.toEqual({
+      ok: true,
+      app: {
+        name: 'freeboard-sk',
+        url: '/@signalk/freeboard-sk/',
+        allowSelfSigned: false,
+        rewritePaths: false,
+      },
+    })
+    for (const address of ['//evil.example/', `${PLUGIN}/proxy/0/`]) {
+      await expect(post('/inspect', { address })).resolves.toEqual({ ok: false, reason: 'invalid' })
+    }
+  })
+
   it('searches this device', async () => {
     expect(Array.isArray(await post('/find', {}))).toBe(true)
   })
