@@ -24,12 +24,21 @@ function serve(apps: AppInfo[]): void {
   appsAnswer = () => json(apps)
 }
 
+// Kept from before any test installs fake timers.
+const realSetTimeout = setTimeout
+
+/** Let answers arrive and React finish what they set off. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => realSetTimeout(resolve))
+  })
+}
+
 async function renderPanel(apps: AppInfo[] = APPS): Promise<void> {
   serve(apps)
   render(<AppPanel />)
-  await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
-  // Let the first status request finish.
-  await act(() => Promise.resolve())
+  await settle()
+  expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
 }
 
 const tile = (name: string): HTMLElement =>
@@ -64,8 +73,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  // Let requests that are still under way finish.
-  await act(() => new Promise<void>((resolve) => setTimeout(resolve)))
+  await settle()
   jest.restoreAllMocks()
 })
 
@@ -151,18 +159,17 @@ describe('the list of apps', () => {
     expect(tile('Grafana')).toHaveTextContent('Ready')
   })
 
-  it('notices when the apps were changed elsewhere', async () => {
-    status = APPS.map(({ index, id }) => ({ index, id, online: true }))
-    await renderPanel()
-    fireEvent.click(tile('Grafana'))
-    const frame = screen.getByTitle('Grafana')
-
-    // The same place in the list, and the same path, now lead somewhere else.
-    serve([{ ...APPS[0]!, id: 'other', name: 'InfluxDB' }, ...APPS.slice(1)])
-    status = [{ index: 0, id: 'other', online: true }, ...status.slice(1)]
-    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
-    await waitFor(() => expect(tile('InfluxDB')).toHaveTextContent('Ready'))
-    expect(frame).not.toBeInTheDocument()
+  it('shows the status of each entry, also if two lead to the same address', async () => {
+    status = [
+      { index: 0, id: 'same', online: true },
+      { index: 1, id: 'same', online: false, reason: 'certificate' },
+    ]
+    await renderPanel([
+      { ...APPS[0]!, id: 'same' },
+      { ...APPS[1]!, id: 'same' },
+    ])
+    await waitFor(() => expect(tile('Grafana')).toHaveTextContent('Ready'))
+    expect(tile('Portainer')).toHaveTextContent('Certificate not trusted')
   })
 
   it('opens an app with one tap', async () => {
@@ -183,6 +190,72 @@ describe('the list of apps', () => {
     expect(tile('Grafana')).toHaveAttribute('href', `${START}?app=grafana`)
     expect(fireEvent.click(tile('Grafana'), { ctrlKey: true })).toBe(true)
     expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
+  })
+})
+
+describe('when the settings are changed on another device', () => {
+  const numbered = (names: string[]): AppInfo[] =>
+    names.map((name, index) => ({ index, id: `id of ${name}`, name }))
+
+  beforeEach(() => void jest.useFakeTimers())
+  afterEach(() => void jest.useRealTimers())
+  const wait = async (ms: number): Promise<void> => {
+    await act(() => jest.advanceTimersByTimeAsync(ms))
+    await settle()
+  }
+
+  it('shows the new list', async () => {
+    await renderPanel(numbered(['Grafana', 'Portainer']))
+    serve(numbered(['Grafana', 'InfluxDB', 'Node-RED']))
+    await wait(15_000)
+    expect(within(screen.getByRole('list')).getAllByRole('link')).toHaveLength(3)
+    serve([])
+    await wait(15_000)
+    expect(screen.getByRole('heading', { name: 'Add your first app' })).toBeInTheDocument()
+  })
+
+  it('replaces an open app that has traded places with another one', async () => {
+    await renderPanel(numbered(['Grafana', 'Portainer']))
+    fireEvent.click(tile('Portainer'))
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    fireEvent.click(tile('Grafana'))
+    await wait(0)
+    const [grafana, portainer] = [screen.getByTitle('Grafana'), screen.getByTitle('Portainer')]
+
+    serve(numbered(['Portainer', 'Grafana']))
+    await wait(60_000)
+    // The address still leads to the first entry, which is Portainer now.
+    expect(grafana).not.toBeInTheDocument()
+    expect(portainer).not.toBeInTheDocument()
+    expect(screen.getByTitle('Portainer')).toHaveAttribute('src', `${PLUGIN}/proxy/0/`)
+    expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
+  })
+
+  it('keeps everything open while the plugin restarts', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    const frame = screen.getByTitle('Grafana')
+    appsAnswer = () => Promise.resolve({ ok: false, status: 503 })
+    await wait(60_000)
+    serve(APPS)
+    await wait(60_000)
+    expect(screen.getByTitle('Grafana')).toBe(frame)
+  })
+
+  it('does not open another app in place of the chosen first one', async () => {
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer old-id')
+    await renderPanel()
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+  })
+
+  it('shows the apps by itself once the server is there', async () => {
+    appsAnswer = () => Promise.reject(new Error('Network error'))
+    render(<AppPanel />)
+    await wait(0)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    serve(APPS)
+    await wait(15_000)
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
   })
 })
 
@@ -209,7 +282,9 @@ describe('what is shown first', () => {
     fireEvent.click(tile('Portainer'))
     openMenu('Portainer')
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
-    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBe('portainer')
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBe(
+      'portainer id1',
+    )
 
     openMenu('Portainer')
     const item = screen.getByRole('menuitemcheckbox', { name: 'Show this app first' })
@@ -219,7 +294,7 @@ describe('what is shown first', () => {
   })
 
   it('opens the chosen first app', async () => {
-    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer')
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer id1')
     await renderPanel()
     expect(screen.getByTitle('Portainer')).toBeInTheDocument()
   })

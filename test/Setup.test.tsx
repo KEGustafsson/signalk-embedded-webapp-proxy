@@ -12,7 +12,7 @@ let options: { enabled: boolean; configuration: { apps: AppEntry[]; other?: stri
 let found: AppEntry[] | null
 let inspected: unknown
 let failSaving: boolean
-/** How many times the plugin still answers with an empty list while it restarts. */
+/** How many times the plugin still answers that it is not running. */
 let restarting: number
 
 const WEBAPPS = [
@@ -39,7 +39,7 @@ function serve(url: string, init?: RequestInit): Promise<unknown> {
     case `${PLUGIN}/config`:
       return answer(options)
     case `${PLUGIN}/apps`:
-      if (restarting-- > 0) return answer([])
+      if (restarting-- > 0) return answer({}, 503)
       return answer(
         options.configuration.apps.map((app, index) => ({ ...app, index, id: app.url })),
       )

@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The open app is part of the page address: the browser's Back button returns
   to the list, a reload keeps the app open, and apps can be bookmarked.
 - "Show this app first" for each browser.
+- The panel notices when the settings are changed on another device, and closes
+  apps that were removed or replaced.
 - When an app cannot be reached, a page explains the cause in plain language
   and opens the app by itself once it answers. Background requests of the app
   still get JSON, now with a `reason`.
@@ -43,7 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A device that does not accept the connection is given up on after
   10 seconds instead of about two minutes.
 - A repeating proxy error is logged once a minute per app, not once per
-  request.
+  request, and names the app.
+- `GET /plugins/signalk-embedded-webapp-proxy/apps` answers with status 503
+  while the plugin is not running, instead of an empty list.
 
 ### Fixed
 

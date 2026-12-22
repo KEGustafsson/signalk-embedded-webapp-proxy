@@ -842,12 +842,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       }
     })
 
-    it('/apps returns empty list when plugin not started', () => {
+    it('/apps does not pretend that there are no apps while the plugin is not running', () => {
       plugin.registerWithRouter!(mockRouter)
-      const handler = registeredGetHandlers.get('/apps')!
-      const mockRes = { json: jest.fn() } as unknown as Response
-      handler({} as Request, mockRes)
-      expect(listedApps(mockRes)).toEqual([])
+      const res = mockErrorResponse()
+      registeredGetHandlers.get('/apps')!({} as Request, res)
+      expect(res.writeHead).toHaveBeenCalledWith(503, expect.anything())
+      expect(errorBody(res)).toMatchObject({ reason: 'not-started' })
     })
 
     it('/apps returns configured app list after start', () => {
@@ -1116,6 +1116,52 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       handler(mockReq, mockRes, mockNext)
 
       expect(mockRes.writeHead).toHaveBeenCalledWith(404, expect.anything())
+    })
+
+    it('passes on a check of the error page only to the app it belongs to', () => {
+      const proxy = jest.fn() as unknown as MockProxyMiddleware
+      mockCreateProxyMiddleware.mockReturnValue(proxy)
+      plugin.start(oneApp({ appPath: 'grafana' }), jest.fn())
+      plugin.registerWithRouter!(mockRouter)
+      const appsRes = { json: jest.fn() } as unknown as Response
+      registeredGetHandlers.get('/apps')!({} as Request, appsRes)
+      const [{ id }] = (appsRes.json as jest.Mock).mock.calls[0][0] as [{ id: string }]
+
+      const check = (): { req: Request; res: Response } => {
+        const req = {
+          params: { appId: 'grafana' },
+          url: '/',
+          headers: { 'x-embedded-webapp-proxy-app': id },
+        } as unknown as Request
+        const res = mockErrorResponse()
+        registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+        return { req, res }
+      }
+      const { req } = check()
+      expect(proxy).toHaveBeenCalledTimes(1)
+      expect(req.headers).toEqual({})
+
+      // The same path now leads to another app.
+      plugin.start(oneApp({ appPath: 'grafana', url: 'http://localhost:9001' }), jest.fn())
+      const { res } = check()
+      expect(proxy).toHaveBeenCalledTimes(1)
+      expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
+      expect(errorBody(res)).toMatchObject({ reason: 'changed' })
+    })
+
+    it('removes "Expect", for which the proxy library would skip its hook', () => {
+      const proxy = jest.fn() as unknown as MockProxyMiddleware
+      mockCreateProxyMiddleware.mockReturnValue(proxy)
+      plugin.start(oneApp(), jest.fn())
+      plugin.registerWithRouter!(mockRouter)
+      const req = {
+        params: { appId: '0' },
+        url: '/',
+        headers: { expect: '100-continue', accept: '*/*' },
+      } as unknown as Request
+      registeredHandlers.get('/proxy/:appId')!(req, {} as Response, jest.fn())
+      expect(proxy).toHaveBeenCalled()
+      expect(req.headers).toEqual({ accept: '*/*' })
     })
 
     it('returns 503 after plugin is stopped', () => {
@@ -1718,7 +1764,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       errorHandler(new Error('ECONNREFUSED'), mockReq, mockRes)
 
-      expect(mockError).toHaveBeenCalledWith('Web proxy error: ECONNREFUSED')
+      expect(mockError).toHaveBeenCalledWith(
+        'Web proxy error for \"Test App\" (http://localhost:9000): ECONNREFUSED',
+      )
       expect(mockRes.writeHead).toHaveBeenCalledWith(
         502,
         expect.objectContaining({ 'Content-Type': 'application/json' }),
@@ -1793,6 +1841,31 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         }
       })
 
+      it('also gives up on a device that accepts the connection but never the encryption', () => {
+        jest.useFakeTimers()
+        try {
+          const socket = Object.assign(new EventEmitter(), { connecting: true })
+          const proxyReq = {
+            protocol: 'https:',
+            setHeader: jest.fn(),
+            once: jest.fn(),
+            destroy: jest.fn(),
+            socket,
+          }
+          onProxyReq(proxyReq, { ...pageLoad, socket: {} } as unknown as Request)
+          socket.emit('connect')
+          jest.advanceTimersByTime(10_000)
+          expect(proxyReq.destroy).toHaveBeenCalledTimes(1)
+
+          onProxyReq(proxyReq, { ...pageLoad, socket: {} } as unknown as Request)
+          socket.emit('secureConnect')
+          jest.advanceTimersByTime(60_000)
+          expect(proxyReq.destroy).toHaveBeenCalledTimes(1)
+        } finally {
+          jest.useRealTimers()
+        }
+      })
+
       it('lets a connected app take its time', () => {
         jest.useFakeTimers()
         try {
@@ -1837,7 +1910,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       errorHandler(new Error('timeout'), mockReq, mockRes)
 
-      expect(mockError).toHaveBeenCalledWith('Web proxy error: timeout')
+      expect(mockError).toHaveBeenCalledWith(
+        'Web proxy error for \"Test App\" (http://localhost:9000): timeout',
+      )
       expect(mockRes.writeHead).not.toHaveBeenCalled()
       expect(mockRes.end).toHaveBeenCalledWith() // no body — avoids corrupting partial response
     })
@@ -1863,7 +1938,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       errorHandler(new Error('ws error'), {} as Request, mockSocket)
 
-      expect(mockError).toHaveBeenCalledWith('Web proxy error: ws error')
+      expect(mockError).toHaveBeenCalledWith(
+        'Web proxy error for \"Test App\" (http://localhost:9000): ws error',
+      )
       expect(mockSocket.destroy).toHaveBeenCalled()
     })
   })
@@ -3094,6 +3171,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       expect(mockRes.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
       expect(errorBody(mockRes)['error']).toBe('Bad Gateway: response too large to rewrite')
+      expect(mockError).toHaveBeenCalledWith(
+        expect.stringContaining('Bad Gateway: response too large to rewrite'),
+      )
     })
 
     it('returns 502 when gzip decompression of HTML fails', async () => {
