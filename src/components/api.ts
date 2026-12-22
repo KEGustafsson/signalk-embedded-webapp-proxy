@@ -23,6 +23,11 @@ export function appKey(app: AppInfo): string {
   return app.appPath ?? String(app.index)
 }
 
+/** An app at its place. Changes when the place leads to another app. */
+export function appRef(app: AppInfo): string {
+  return `${appKey(app)} ${app.id}`
+}
+
 export function appUrl(app: AppInfo): string {
   return `${PLUGIN_PATH}/proxy/${appKey(app)}/`
 }

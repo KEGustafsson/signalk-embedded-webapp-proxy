@@ -2,7 +2,7 @@
 
 const FIRST_APP = 'signalk-embedded-webapp-proxy.firstApp'
 
-/** The app to show when the panel opens, instead of the list of apps. */
+/** Reference (see appRef) of the app to show when the panel opens, instead of the list of apps. */
 export function readFirstApp(): string | null {
   try {
     return window.localStorage.getItem(FIRST_APP)

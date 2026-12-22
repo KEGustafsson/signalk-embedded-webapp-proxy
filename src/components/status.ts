@@ -3,7 +3,12 @@ import { fetchStatus, type AppStatus } from './api'
 
 const STATUS_INTERVAL_MS = 15_000
 
-/** Keep asking which apps answer, while the list of apps is on screen. By id of the app. */
+/** A status belongs to one entry of the list, and only as long as that leads to the same app. */
+export function statusKey({ index, id }: { index: number; id: string }): string {
+  return `${String(index)} ${id}`
+}
+
+/** Keep asking which apps answer, while the list of apps is on screen. By {@link statusKey}. */
 export function useStatus(active: boolean): Map<string, AppStatus> {
   const [status, setStatus] = React.useState(new Map<string, AppStatus>())
   React.useEffect(() => {
@@ -12,7 +17,7 @@ export function useStatus(active: boolean): Map<string, AppStatus> {
     const update = (): void => {
       if (document.hidden) return
       fetchStatus(controller.signal).then(
-        (list) => setStatus(new Map(list.map((entry) => [entry.id, entry]))),
+        (list) => setStatus(new Map(list.map((entry) => [statusKey(entry), entry]))),
         () => undefined, // Keep the last known status. The next round may work.
       )
     }

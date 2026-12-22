@@ -5,6 +5,13 @@ import { FAILURE_TEXT, type FailureReason } from './shared/failure'
 /** Set on every error this plugin answers itself, so its page can tell when the app is back. */
 export const ERROR_HEADER = 'X-Embedded-Webapp-Proxy-Error'
 
+/**
+ * Sent by the error page with each check: the app it belongs to. After a change
+ * of the settings, its address can lead to another app, which must not get
+ * requests that were meant for the first one.
+ */
+export const APP_HEADER = 'X-Embedded-Webapp-Proxy-App'
+
 export interface ErrorAnswer {
   status: number
   /** Machine-readable cause, sent in {@link ERROR_HEADER}. */
@@ -14,13 +21,15 @@ export interface ErrorAnswer {
   title: string
   message: string
   advice: string[]
+  /** The app that could not be shown, if there is one. */
+  appId?: string
 }
 
 /**
  * The answer for an app that is set up but cannot be reached. It leaves out the
  * app's address and the exact error: those are for the server log.
  */
-export function unreachableAnswer(name: string, reason: FailureReason): ErrorAnswer {
+export function unreachableAnswer(name: string, appId: string, reason: FailureReason): ErrorAnswer {
   const { message, advice } = FAILURE_TEXT[reason]
   return {
     status: 502,
@@ -29,11 +38,17 @@ export function unreachableAnswer(name: string, reason: FailureReason): ErrorAns
     title: `${name} is not available right now`,
     message,
     advice,
+    appId,
   }
 }
 
 /** The answer for a page that was received, but could not be adjusted for the proxy. */
-export function unusablePageAnswer(name: string, status: number, error: string): ErrorAnswer {
+export function unusablePageAnswer(
+  name: string,
+  appId: string,
+  status: number,
+  error: string,
+): ErrorAnswer {
   return {
     status,
     code: 'unusable-page',
@@ -44,7 +59,18 @@ export function unusablePageAnswer(name: string, status: number, error: string):
       'Wait a moment. The page is tried again by itself.',
       'If this stays, turn off “Rewrite Absolute Paths” in the app’s settings.',
     ],
+    appId,
   }
+}
+
+/** Refuses a check of the error page when its address now leads to another app. */
+export const CHANGED_ANSWER: ErrorAnswer = {
+  status: 409,
+  code: 'changed',
+  error: 'The settings of this app were changed',
+  title: 'The settings of this app were changed',
+  message: 'Its address may lead to another app now.',
+  advice: ['Open it again from the list of apps.'],
 }
 
 export const NOT_STARTED_ANSWER: ErrorAnswer = {
@@ -107,24 +133,27 @@ button:focus-visible{outline:3px solid #7fb2ff;outline-offset:2px}
 button{background:#7fb2ff;color:#0b1a2b}#state{color:#9fb0c0}}
 `
 
-// Checks run in the background until this plugin answers with something else
-// than the error on the page: the app itself, or another error to explain. A
-// check that gets no answer is given up, so that it cannot block later ones.
+// Checks in the background whether the page can be shown now, so nobody has to
+// keep trying while an app starts up. A check asks for the page like the browser
+// does, and leaves only for another answer than the one on screen. One that gets
+// no answer is given up, later than any reasonable app needs.
 const PAGE_SCRIPT = `
 (function(){
-var button=document.getElementById('retry'),state=document.getElementById('state'),running=null;
-function check(byHand){
-if(running){if(!byHand)return;running.abort()}
-var self=running=new AbortController(),timer=setTimeout(function(){self.abort()},30000);
-if(byHand)state.textContent='Checking\\u2026';
-fetch(location.href,{cache:'no-store',redirect:'manual',signal:self.signal}).then(function(r){
-if(r.headers.get('${ERROR_HEADER}')!==document.body.getAttribute('data-code')){location.reload();return}
-if(byHand)state.textContent='Still not available';
-}).catch(function(){if(byHand&&running===self)state.textContent='No answer yet'}).then(function(){
-clearTimeout(timer);if(running===self)running=null});
+var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,timer;
+function check(){
+if(running||document.hidden)return;
+running=true;
+var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},120000),headers={Accept:'text/html'};
+if(app)headers['${APP_HEADER}']=app;
+fetch(location.href,{cache:'no-store',redirect:'manual',signal:abort.signal,headers:headers}).then(function(r){
+var now=r.headers.get('${ERROR_HEADER}');
+if(now==='changed'){clearInterval(timer);state.textContent='The settings of this app were changed.'}
+else if(now!==code)location.reload();
+}).catch(function(){}).then(function(){clearTimeout(limit);running=false});
 }
-button.addEventListener('click',function(){check(true)});
-setInterval(function(){if(!document.hidden)check(false)},5000);
+button.addEventListener('click',function(){state.textContent='Opening\\u2026';location.reload()});
+timer=setInterval(check,code==='unusable-page'?30000:5000);
 })();
 `
 
@@ -134,7 +163,7 @@ function renderPage(answer: ErrorAnswer, nonce: string): string {
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
-    `<body data-code="${escapeHtml(answer.code)}"><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
+    `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
     `<ul>${advice}</ul><button id="retry" type="button">Try again</button>` +
     `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`

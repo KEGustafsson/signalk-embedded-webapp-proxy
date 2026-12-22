@@ -7,6 +7,8 @@ import { Readable } from 'stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
 import {
+  APP_HEADER,
+  CHANGED_ANSWER,
   NOT_STARTED_ANSWER,
   sendError,
   unknownAppAnswer,
@@ -564,7 +566,8 @@ function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
     proxyReq.destroy(new Error(`no connection after ${String(CONNECT_TIMEOUT_MS / 1000)} s`))
   }, CONNECT_TIMEOUT_MS)
   const cancel = (): void => clearTimeout(timer)
-  socket.once('connect', cancel)
+  // A device can accept the connection and then never agree on encryption.
+  socket.once(proxyReq.protocol === 'https:' ? 'secureConnect' : 'connect', cancel)
   socket.once('close', cancel)
 }
 
@@ -1168,7 +1171,7 @@ function rewriteHtmlResponse(
     }
     try {
       if (res.headersSent) res.end()
-      else refuse(statusCode, body)
+      else if (!res.destroyed) refuse(statusCode, body) // else the client has gone
     } catch {
       // already ended
     }
@@ -1317,7 +1320,12 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           ? buildRewriteScript(proxyPathPrefix, appConfig.path)
           : ''
         const targetOrigin = computeTargetOrigin(appConfig)
-        const logProxyError = skipRepeats((message) => app.error(message))
+        const appId = appIdentity(appConfig)
+        const logRepeated = skipRepeats((message) => app.error(message))
+        const logProblem = (problem: string): void =>
+          logRepeated(
+            `Web proxy error for "${appConfig.name}" (${buildTarget(appConfig)}): ${problem}`,
+          )
         const makeProxy = (target: string, enableRewrite: boolean): RequestHandler =>
           createProxyMiddleware({
             target,
@@ -1424,9 +1432,15 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                       rewriteScript,
                       proxyPathPrefix,
                       appBasePath: appConfig.path,
-                      logError: (msg) => app.error(msg),
-                      refuse: (status, error) =>
-                        sendError(req, res, unusablePageAnswer(appConfig.name, status, error)),
+                      logError: logProblem,
+                      refuse: (status, error) => {
+                        logProblem(error)
+                        sendError(
+                          req,
+                          res,
+                          unusablePageAnswer(appConfig.name, appId, status, error),
+                        )
+                      },
                     })
                     return
                   }
@@ -1435,7 +1449,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 streamThrough(proxyRes, res)
               },
               error(err: Error, req: IncomingMessage, res: ServerResponse | Socket): void {
-                logProxyError(`Web proxy error: ${err.message}`)
+                logProblem(err.message)
                 if (res instanceof Socket) {
                   res.destroy()
                   return
@@ -1445,7 +1459,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   return
                 }
                 const reason = timedOutRequests.has(req) ? 'timeout' : classifyError(err)
-                sendError(req, res, unreachableAnswer(appConfig.name, reason))
+                sendError(req, res, unreachableAnswer(appConfig.name, appId, reason))
               },
             },
           })
@@ -1557,7 +1571,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
     registerWithRouter(router: IRouter): void {
       // List configured apps — consumed by the React UI on load.
-      router.get('/apps', (_req: Request, res: Response): void => {
+      router.get('/apps', (req: Request, res: Response): void => {
+        // An empty list would mean that there are no apps. While the plugin
+        // restarts, the panel would then close all of them.
+        if (!started) {
+          sendError(req, res, NOT_STARTED_ANSWER)
+          return
+        }
         // Skip null slots (apps that failed validation) but keep the surviving
         // apps' positional index so numeric proxy URLs stay stable.
         const list = currentApps.flatMap((a, i) =>
@@ -1602,6 +1622,19 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             sendError(req, res, unknownAppAnswer(appId))
             return
           }
+          const meantFor = req.headers?.[APP_HEADER.toLowerCase()]
+          if (meantFor !== undefined) {
+            delete req.headers[APP_HEADER.toLowerCase()]
+            const appConfig = currentApps[idx]
+            if (!appConfig || meantFor !== appIdentity(appConfig)) {
+              sendError(req, res, CHANGED_ANSWER)
+              return
+            }
+          }
+          // Node has already answered this header. The proxy library skips its
+          // hook for requests that have it, and with it all header changes and
+          // the connection limit.
+          if (req.headers) delete req.headers.expect
           // After express has matched /proxy/:appId, req.url is the remaining
           // suffix (e.g. "/__root__/plugins/foo/ws" or "/api/bar"). Strip the
           // root escape and dispatch to the host-only proxy when present.
