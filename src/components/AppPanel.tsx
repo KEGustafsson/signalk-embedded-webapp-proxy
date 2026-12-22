@@ -4,6 +4,7 @@ import { AppFrame } from './AppFrame'
 import {
   appKey,
   fetchApps,
+  fetchAppsAfterSaving,
   loadEntries,
   NotAllowedError,
   saveEntries,
@@ -109,7 +110,7 @@ const AppPanel: React.FC = () => {
 
   const save = async (entries: AppEntry[]): Promise<void> => {
     await saveEntries(entries)
-    setApps(await fetchApps(new AbortController().signal))
+    setApps(await fetchAppsAfterSaving(entries))
   }
 
   let content: React.ReactNode = null

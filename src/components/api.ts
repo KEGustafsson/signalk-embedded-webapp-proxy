@@ -36,8 +36,8 @@ async function readJson<T>(url: string, init: RequestInit): Promise<T> {
   return (await response.json()) as T
 }
 
-export function fetchApps(signal: AbortSignal): Promise<AppInfo[]> {
-  return readJson<AppInfo[]>(`${PLUGIN_PATH}/apps`, { signal })
+export function fetchApps(signal?: AbortSignal): Promise<AppInfo[]> {
+  return readJson<AppInfo[]>(`${PLUGIN_PATH}/apps`, signal ? { signal } : {})
 }
 
 export function fetchStatus(signal: AbortSignal): Promise<AppStatus[]> {
@@ -98,6 +98,18 @@ export async function saveEntries(apps: AppEntry[]): Promise<void> {
 
 // This plugin, and the page it is shown in.
 const NOT_OFFERED = [PLUGIN_ID, '@signalk/server-admin-ui']
+
+const RESTART_CHECKS = 10
+const RESTART_CHECK_INTERVAL_MS = 300
+
+/** The apps after a change. The server answers before the plugin has started again. */
+export async function fetchAppsAfterSaving(saved: AppEntry[]): Promise<AppInfo[]> {
+  for (let check = 1; ; check++) {
+    const apps = await fetchApps()
+    if (apps.length > 0 || saved.length === 0 || check === RESTART_CHECKS) return apps
+    await new Promise((resolve) => setTimeout(resolve, RESTART_CHECK_INTERVAL_MS))
+  }
+}
 
 /** The other webapps installed on this Signal K server. */
 export async function fetchSignalKApps(signal: AbortSignal): Promise<AppEntry[]> {

@@ -1,4 +1,5 @@
 import React from 'react'
+import { MAX_APPS } from '../shared/setup'
 import { AddApp } from './AddApp'
 import { entryName, type AppEntry } from './api'
 import { EditApp } from './EditApp'
@@ -201,12 +202,15 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
       <button
         type="button"
         className="ewp-button ewp-primary"
-        disabled={busy}
+        disabled={busy || apps.length >= MAX_APPS}
         onClick={() => goTo({ name: 'add' })}
       >
         <Icon name="plus" />
         Add an app
       </button>
+      {apps.length >= MAX_APPS && (
+        <p className="ewp-hint">There is room for {MAX_APPS} apps. Remove one to add another.</p>
+      )}
     </Screen>
   )
 }

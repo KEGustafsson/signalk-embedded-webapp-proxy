@@ -12,6 +12,8 @@ let options: { enabled: boolean; configuration: { apps: AppEntry[]; other?: stri
 let found: AppEntry[] | null
 let inspected: unknown
 let failSaving: boolean
+/** How many times the plugin still answers with an empty list while it restarts. */
+let restarting: number
 
 const WEBAPPS = [
   {
@@ -37,6 +39,7 @@ function serve(url: string, init?: RequestInit): Promise<unknown> {
     case `${PLUGIN}/config`:
       return answer(options)
     case `${PLUGIN}/apps`:
+      if (restarting-- > 0) return answer([])
       return answer(options.configuration.apps.map((app, index) => ({ ...app, index })))
     case `${PLUGIN}/find`:
       return found ? answer(found) : answer({}, 500)
@@ -82,6 +85,7 @@ beforeEach(() => {
   found = []
   inspected = { ok: false, reason: 'refused' }
   failSaving = false
+  restarting = 0
   window.history.replaceState(null, '', '/admin/#/e/signalk_embedded_webapp_proxy')
   window.localStorage.clear()
   global.fetch = jest.fn(serve) as unknown as typeof fetch
@@ -113,6 +117,19 @@ describe('the list of apps to set up', () => {
     await press('Remove Portainer')
     expect(screen.getByRole('alert')).toHaveTextContent('could not be saved')
     expect(button('Remove Portainer')).toBeInTheDocument()
+  })
+
+  it('waits for the plugin to start again after saving', async () => {
+    jest.useFakeTimers()
+    try {
+      restarting = 2
+      fireEvent.click(button('Remove Portainer'))
+      await act(() => jest.advanceTimersByTimeAsync(1000))
+    } finally {
+      jest.useRealTimers()
+    }
+    await press('Back')
+    expect(within(screen.getByRole('list')).getAllByRole('link')).toHaveLength(2)
   })
 
   it('leads back to the apps, which are up to date', async () => {
@@ -180,6 +197,19 @@ describe('adding an app', () => {
     type(/Address of the app/, '10.0.0.5')
     await press('Add')
     expect(screen.getByRole('alert')).toBeInTheDocument()
+    type(/Address of the app/, 'not an address')
+    await press('Add it anyway')
+    expect(screen.getByRole('alert')).toHaveTextContent('does not look like the address')
+  })
+
+  it('is not offered when the list is full', async () => {
+    options.configuration.apps = Array.from({ length: 16 }, (_, i) => ({
+      name: `App ${i}`,
+      url: `http://127.0.0.1:${5000 + i}/`,
+    }))
+    await openSetup()
+    expect(button('Add an app')).toBeDisabled()
+    expect(screen.getByText(/There is room for 16 apps/)).toBeInTheDocument()
   })
 
   it('offers the apps it finds, except those already in the list', async () => {

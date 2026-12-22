@@ -8,6 +8,7 @@ import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
 import { NOT_STARTED_ANSWER, sendError, unknownAppAnswer, unreachableAnswer } from './error-page'
 import { fetchIcon, findApps, inspectAddress, type AppIcon } from './inspect'
+import { MAX_APPS } from './shared/setup'
 import { classifyError, createStatusChecker, type AppStatus } from './reachability'
 
 interface ServerAPIWithServer extends ServerAPI {
@@ -79,7 +80,7 @@ const HOP_BY_HOP_HEADERS = new Set([
 ])
 
 // Maximum number of apps accepted from configuration.
-const MAX_APP_SLOTS = 16
+const MAX_APP_SLOTS = MAX_APPS
 
 // Cap the in-memory buffer used when injecting the path-rewrite script into
 // HTML responses.  Anything larger streams through unmodified to avoid OOM
