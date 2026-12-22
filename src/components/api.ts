@@ -1,0 +1,44 @@
+import type { FailureReason } from '../shared/failure'
+
+export const PLUGIN_ID = 'signalk-embedded-webapp-proxy'
+const PLUGIN_PATH = `/plugins/${PLUGIN_ID}`
+
+/** The plugin's settings page. Newer servers redirect this address to its current place. */
+export const SETTINGS_HREF = `#/serverConfiguration/plugins/${PLUGIN_ID}`
+
+export interface AppInfo {
+  index: number
+  name: string
+  appPath?: string
+}
+
+export type AppStatus =
+  | { index: number; online: true }
+  | { index: number; online: false; reason: FailureReason }
+
+/** Identifies an app in page addresses and in saved preferences. */
+export function appKey(app: AppInfo): string {
+  return app.appPath ?? String(app.index)
+}
+
+export function appUrl(app: AppInfo): string {
+  return `${PLUGIN_PATH}/proxy/${appKey(app)}/`
+}
+
+/** The server answered, but does not let this user in. */
+export class NotAllowedError extends Error {}
+
+async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(`${PLUGIN_PATH}${path}`, { signal })
+  if (response.status === 401 || response.status === 403) throw new NotAllowedError()
+  if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
+  return (await response.json()) as T
+}
+
+export function fetchApps(signal: AbortSignal): Promise<AppInfo[]> {
+  return getJson<AppInfo[]>('/apps', signal)
+}
+
+export function fetchStatus(signal: AbortSignal): Promise<AppStatus[]> {
+  return getJson<AppStatus[]>('/status', signal)
+}

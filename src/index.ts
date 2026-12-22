@@ -6,6 +6,8 @@ import { Socket } from 'net'
 import { Readable } from 'stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
+import { NOT_STARTED_ANSWER, sendError, unknownAppAnswer, unreachableAnswer } from './error-page'
+import { classifyError, createStatusChecker, type AppStatus } from './reachability'
 
 interface ServerAPIWithServer extends ServerAPI {
   server?: Server
@@ -87,6 +89,16 @@ const MAX_HTML_REWRITE_BYTES = 10 * 1024 * 1024 // 10 MiB
 // can't exhaust RAM on a small device. Over the cap, a request degrades to a
 // 503 rather than buffering unboundedly.
 const MAX_TOTAL_REWRITE_BYTES = 64 * 1024 * 1024 // 64 MiB
+
+// A device that is switched off never answers, and the operating system waits
+// about two minutes before giving up. Nobody should look at an empty frame for
+// that long. This limits only the connection attempt; how long a connected app
+// may take to answer is the per-app `timeout` setting.
+const CONNECT_TIMEOUT_MS = 10_000
+
+// While an app is down, its error page and its open tabs keep asking for it.
+// Repeating the same message for each request would flood the server log.
+const ERROR_LOG_INTERVAL_MS = 60_000
 
 // Opening tag of the injected rewrite <script>. Shared between buildRewriteScript
 // (which emits it) and the response path (which splices a per-response nonce in
@@ -527,6 +539,37 @@ function rewriteOriginHeader(
   const origin = firstHeaderValue(req.headers['origin'])
   if (origin.length > 0) {
     proxyReq.setHeader('Origin', targetOrigin)
+  }
+}
+
+// Requests that failed because a time limit was reached. http-proxy reports
+// those as a generic "socket hang up", which would hide the actual cause.
+const timedOutRequests = new WeakSet<IncomingMessage>()
+
+/** Give up on a device that does not accept the connection, and remember timeouts. */
+function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
+  proxyReq.once('timeout', () => timedOutRequests.add(req))
+  const socket = proxyReq.socket
+  if (!socket?.connecting) return
+  const timer = setTimeout(() => {
+    timedOutRequests.add(req)
+    proxyReq.destroy(new Error(`no connection after ${String(CONNECT_TIMEOUT_MS / 1000)} s`))
+  }, CONNECT_TIMEOUT_MS)
+  const cancel = (): void => clearTimeout(timer)
+  socket.once('connect', cancel)
+  socket.once('close', cancel)
+}
+
+/** Wrap a log function so that it drops a message that keeps repeating. */
+function skipRepeats(log: (message: string) => void): (message: string) => void {
+  let last = ''
+  let loggedAt = 0
+  return (message) => {
+    const now = Date.now()
+    if (message === last && now - loggedAt < ERROR_LOG_INTERVAL_MS) return
+    last = message
+    loggedAt = now
+    log(message)
   }
 }
 
@@ -1224,6 +1267,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
   // Set when apps are configured but SignalK didn't expose its HTTP server,
   // so WebSocket upgrades can't be intercepted. Surfaced in statusMessage().
   let wsUnavailable = false
+  let checkStatus: () => Promise<AppStatus[]> = () => Promise.resolve([])
   let upgradeHandler: ((req: IncomingMessage, socket: Socket, head: Buffer) => void) | null = null
 
   const plugin: Plugin = {
@@ -1261,6 +1305,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           ? buildRewriteScript(proxyPathPrefix, appConfig.path)
           : ''
         const targetOrigin = computeTargetOrigin(appConfig)
+        const logProxyError = skipRepeats((message) => app.error(message))
         const makeProxy = (target: string, enableRewrite: boolean): RequestHandler =>
           createProxyMiddleware({
             target,
@@ -1274,6 +1319,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             selfHandleResponse: true,
             on: {
               proxyReq(proxyReq, req): void {
+                watchForTimeouts(proxyReq, req)
                 const defaultProto = isEncrypted(req) ? 'https' : 'http'
                 applyForwardedHeaders(proxyReq, req, defaultProto)
                 // Realign Origin with the upstream Host that changeOrigin
@@ -1378,8 +1424,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
                 streamThrough(proxyRes, res)
               },
-              error(err: Error, _req: IncomingMessage, res: ServerResponse | Socket): void {
-                app.error(`Web proxy error: ${err.message}`)
+              error(err: Error, req: IncomingMessage, res: ServerResponse | Socket): void {
+                logProxyError(`Web proxy error: ${err.message}`)
                 if (res instanceof Socket) {
                   res.destroy()
                   return
@@ -1388,8 +1434,12 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   res.end()
                   return
                 }
-                res.writeHead(502, { 'Content-Type': 'application/json' })
-                res.end(JSON.stringify({ error: 'Application is not reachable' }))
+                const reason = timedOutRequests.has(req) ? 'timeout' : classifyError(err)
+                sendError(
+                  req,
+                  res,
+                  unreachableAnswer(appConfig.name, buildTarget(appConfig), reason, err.message),
+                )
               },
             },
           })
@@ -1470,6 +1520,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       // there is no window where started=true but no listener is attached.
       currentApps = nextApps
       proxies = nextProxies
+      checkStatus = createStatusChecker(
+        nextApps.map((a) => a && { url: buildTarget(a), allowSelfSigned: a.allowSelfSigned }),
+      )
       started = true
     },
 
@@ -1485,6 +1538,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       upgradeHandler = null
       proxies = []
       currentApps = []
+      checkStatus = () => Promise.resolve([])
     },
 
     registerWithRouter(router: IRouter): void {
@@ -1500,6 +1554,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         res.json(list)
       })
 
+      // Which apps answer right now, and if not, why. Asked for by the app
+      // list while it is on screen.
+      router.get('/status', (_req: Request, res: Response): void => {
+        res.setHeader('Cache-Control', 'no-store')
+        void checkStatus().then((apps) => res.json(apps))
+      })
+
       // Single parameterized route handles both numeric indices (e.g. /proxy/0)
       // and custom appPath identifiers (e.g. /proxy/portainer).
       router.use(
@@ -1511,13 +1572,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           stripInvalidHeaders(req)
           const appId = firstHeaderValue(req.params['appId'])
           if (!started) {
-            res.status(503).json({ error: 'Plugin is not started' })
+            sendError(req, res, NOT_STARTED_ANSWER)
             return
           }
           const idx = resolveAppIndex(appId, currentApps)
           const pair = idx >= 0 && idx < proxies.length ? proxies[idx] : undefined
           if (!pair) {
-            res.status(404).json({ error: `No app found for "${appId}"` })
+            sendError(req, res, unknownAppAnswer(appId))
             return
           }
           // After express has matched /proxy/:appId, req.url is the remaining
@@ -1526,7 +1587,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           const { path: targetPath, proxy } = resolveRootEscape(req.url ?? '', pair)
           req.url = targetPath
           if (!proxy) {
-            res.status(404).json({ error: `No app found for "${appId}"` })
+            sendError(req, res, unknownAppAnswer(appId))
             return
           }
           // http-proxy-middleware v3 RequestHandler returns a Promise; fire

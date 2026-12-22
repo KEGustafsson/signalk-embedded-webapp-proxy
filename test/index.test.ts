@@ -56,7 +56,16 @@ function oneApp(overrides: Record<string, unknown> = {}): object {
   return { apps: [{ name: 'Test App', url: 'http://localhost:9000', ...overrides }] }
 }
 
-type ProxyReqFn = (proxyReq: { setHeader: jest.Mock }, req: unknown) => void
+type ProxyReqFn = (proxyReq: { setHeader: jest.Mock; once: jest.Mock }, req: unknown) => void
+
+/** A response that records what the plugin answers itself. */
+function mockErrorResponse(): Response {
+  return { writeHead: jest.fn(), end: jest.fn() } as unknown as Response
+}
+
+function errorBody(res: Response): Record<string, unknown> {
+  return JSON.parse((res.end as jest.Mock).mock.calls[0][0] as string) as Record<string, unknown>
+}
 
 /** Extracts the proxyReq handler from the *main* (first) createProxyMiddleware call.
  * When an app has a path-scoped target plus rewritePaths, the plugin creates a second
@@ -351,7 +360,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(proxyReqHandler).toBeDefined()
       expect(typeof proxyReqHandler).toBe('function')
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       const mockReq = {
         socket: { remoteAddress: '10.0.0.1', encrypted: false },
         headers: {},
@@ -371,7 +380,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp({ rewritePaths: true }), jest.fn())
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqHandler(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.1' },
         headers: { 'accept-encoding': 'gzip, deflate, br, zstd' },
@@ -386,7 +395,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp({ rewritePaths: true }), jest.fn())
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqHandler(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.1' },
         headers: { 'accept-encoding': 'zstd' },
@@ -401,7 +410,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp(), jest.fn())
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqHandler(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.1' },
         headers: { 'accept-encoding': 'gzip, deflate, br, zstd' },
@@ -420,7 +429,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       const mockReq = {
         socket: { remoteAddress: '10.0.0.2', encrypted: true },
         headers: { 'x-forwarded-for': '192.168.1.1, evil' },
@@ -439,7 +448,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp(), jest.fn())
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqHandler(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.3', encrypted: true },
         headers: { 'x-forwarded-proto': 'javascript:alert(1)' },
@@ -457,7 +466,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       const mockReq = {
         socket: { remoteAddress: '10.0.0.3', encrypted: false },
         headers: { 'x-forwarded-proto': 'https' },
@@ -477,7 +486,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       const mockReq = {
         socket: { remoteAddress: '10.0.0.4', encrypted: false },
         headers: { 'x-forwarded-proto': 'https, http' },
@@ -497,7 +506,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       const mockReq = {
         socket: { remoteAddress: '10.0.0.5', encrypted: true },
         headers: { origin: 'https://signalk.local:3443', host: 'signalk.local:3443' },
@@ -519,7 +528,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqHandler(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.6', encrypted: true },
         headers: { origin: 'https://signalk.local:3443', host: 'signalk.local:3443' },
@@ -539,7 +548,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqHandler(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.7', encrypted: true },
         headers: {},
@@ -792,6 +801,30 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(mockRouter.get).toHaveBeenCalledWith('/apps', expect.any(Function))
     })
 
+    it('/status reports each app that is set up, and nothing once stopped', async () => {
+      mockCreateProxyMiddleware.mockReturnValue(jest.fn() as unknown as MockProxyMiddleware)
+      const { createServer } = jest.requireActual<typeof import('http')>('http')
+      const upstream = createServer((_req, res) => res.end('ok'))
+      await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+      const { port } = upstream.address() as { port: number }
+      const readStatus = (): Promise<unknown> =>
+        new Promise((resolve) =>
+          registeredGetHandlers.get('/status')!(
+            {} as Request,
+            { setHeader: jest.fn(), json: resolve } as unknown as Response,
+          ),
+        )
+      try {
+        plugin.start(oneApp({ url: `http://127.0.0.1:${port}` }), jest.fn())
+        plugin.registerWithRouter!(mockRouter)
+        await expect(readStatus()).resolves.toEqual([{ index: 0, online: true }])
+        void plugin.stop()
+        await expect(readStatus()).resolves.toEqual([])
+      } finally {
+        upstream.close()
+      }
+    })
+
     it('/apps returns empty list when plugin not started', () => {
       plugin.registerWithRouter!(mockRouter)
       const handler = registeredGetHandlers.get('/apps')!
@@ -858,12 +891,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(proxy0).not.toHaveBeenCalled()
 
       // /proxy/1 is the failed slot → 404.
-      const res1 = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const res1 = mockErrorResponse()
       handler({ params: { appId: '1' }, url: '/' } as unknown as Request, res1, next)
-      expect(res1.status).toHaveBeenCalledWith(404)
+      expect(res1.writeHead).toHaveBeenCalledWith(404, expect.anything())
 
       // The failed app was logged with its original config index.
       expect(mockError).toHaveBeenCalledWith(expect.stringContaining('config index 1'))
@@ -901,12 +931,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       handler({ params: { appId: '2' }, url: '/' } as unknown as Request, {} as Response, next)
       expect(proxy2).toHaveBeenCalled()
 
-      const res1 = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const res1 = mockErrorResponse()
       handler({ params: { appId: '1' }, url: '/' } as unknown as Request, res1, next)
-      expect(res1.status).toHaveBeenCalledWith(404)
+      expect(res1.writeHead).toHaveBeenCalledWith(404, expect.anything())
       expect(mockError).toHaveBeenCalledWith(expect.stringContaining('config index 1'))
     })
 
@@ -946,16 +973,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const handler = registeredHandlers.get('/proxy/:appId')!
       const mockReq = { params: { appId: '0' } } as unknown as Request
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const mockRes = mockErrorResponse()
       const mockNext = jest.fn()
 
       handler(mockReq, mockRes, mockNext)
 
-      expect(mockRes.status).toHaveBeenCalledWith(503)
-      expect(mockRes.json).toHaveBeenCalledWith({ error: 'Plugin is not started' })
+      expect(mockRes.writeHead).toHaveBeenCalledWith(503, expect.anything())
+      expect(errorBody(mockRes)).toEqual({ error: 'Plugin is not started', reason: 'not-started' })
     })
 
     it('delegates /proxy/0 to proxies[0] when started with one app', () => {
@@ -1011,16 +1035,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const handler = registeredHandlers.get('/proxy/:appId')!
       const mockReq = { params: { appId: '1' } } as unknown as Request
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const mockRes = mockErrorResponse()
       const mockNext = jest.fn()
 
       handler(mockReq, mockRes, mockNext)
 
-      expect(mockRes.status).toHaveBeenCalledWith(404)
-      expect(mockRes.json).toHaveBeenCalledWith({ error: 'No app found for "1"' })
+      expect(mockRes.writeHead).toHaveBeenCalledWith(404, expect.anything())
+      expect(errorBody(mockRes)).toEqual({ error: 'No app found for "1"', reason: 'unknown-app' })
     })
 
     it('delegates via appPath when configured', () => {
@@ -1072,15 +1093,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const handler = registeredHandlers.get('/proxy/:appId')!
       const mockReq = { params: { appId: 'unknown' } } as unknown as Request
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const mockRes = mockErrorResponse()
       const mockNext = jest.fn()
 
       handler(mockReq, mockRes, mockNext)
 
-      expect(mockRes.status).toHaveBeenCalledWith(404)
+      expect(mockRes.writeHead).toHaveBeenCalledWith(404, expect.anything())
     })
 
     it('returns 503 after plugin is stopped', () => {
@@ -1093,15 +1111,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const handler = registeredHandlers.get('/proxy/:appId')!
       const mockReq = { params: { appId: '0' } } as unknown as Request
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const mockRes = mockErrorResponse()
       const mockNext = jest.fn()
 
       handler(mockReq, mockRes, mockNext)
 
-      expect(mockRes.status).toHaveBeenCalledWith(503)
+      expect(mockRes.writeHead).toHaveBeenCalledWith(503, expect.anything())
     })
 
     it('HTTP /__root__ dispatch routes to pair.root, not pair.main', () => {
@@ -1135,10 +1150,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         url: '/__root__/plugins/some-other/ws',
         headers: {},
       } as unknown as Request
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const mockRes = mockErrorResponse()
       const mockNext = jest.fn()
 
       handler(mockReq, mockRes, mockNext)
@@ -1165,14 +1177,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         url: '/__root__/anything',
         headers: {},
       } as unknown as Request
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const mockRes = mockErrorResponse()
       const mockNext = jest.fn()
 
       handler(mockReq, mockRes, mockNext)
-      expect(mockRes.status).toHaveBeenCalledWith(404)
+      expect(mockRes.writeHead).toHaveBeenCalledWith(404, expect.anything())
       expect(mainProxy).not.toHaveBeenCalled()
     })
   })
@@ -1194,7 +1203,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp(), jest.fn())
 
       const proxyReqWs = extractProxyReqWsHandler()
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       const mockReq = {
         socket: { remoteAddress: '10.0.0.8', encrypted: false },
         headers: { host: 'signalk.local:3000' },
@@ -1215,7 +1224,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp(), jest.fn())
 
       const proxyReqWs = extractProxyReqWsHandler()
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqWs(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.9', encrypted: true },
         headers: { host: 'signalk.local:3443' },
@@ -1230,7 +1239,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp({ url: 'https://127.0.0.1:9443' }), jest.fn())
 
       const proxyReqWs = extractProxyReqWsHandler()
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqWs(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.10', encrypted: true },
         headers: {
@@ -1250,7 +1259,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp({ url: 'https://127.0.0.1:9443' }), jest.fn())
 
       const proxyReqWs = extractProxyReqWsHandler()
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqWs(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.11', encrypted: true },
         headers: { host: 'signalk.local:3443' },
@@ -1265,7 +1274,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp(), jest.fn())
 
       const proxyReqWs = extractProxyReqWsHandler()
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqWs(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.12' },
         headers: { 'x-forwarded-for': '192.168.1.1, evil' },
@@ -1693,13 +1702,97 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       errorHandler(new Error('ECONNREFUSED'), mockReq, mockRes)
 
       expect(mockError).toHaveBeenCalledWith('Web proxy error: ECONNREFUSED')
-      expect(mockRes.writeHead).toHaveBeenCalledWith(502, { 'Content-Type': 'application/json' })
-      const body = JSON.parse((mockRes.end as jest.Mock).mock.calls[0][0] as string) as Record<
-        string,
-        unknown
-      >
+      expect(mockRes.writeHead).toHaveBeenCalledWith(
+        502,
+        expect.objectContaining({ 'Content-Type': 'application/json' }),
+      )
+      const body = errorBody(mockRes)
       expect(body['error']).toBe('Application is not reachable')
       expect(body).not.toHaveProperty('detail')
+    })
+
+    describe('while an app is down', () => {
+      type ErrorHandler = (err: Error, req: Request, res: Response) => void
+      const pageLoad = {
+        method: 'GET',
+        headers: { accept: 'text/html', 'sec-fetch-dest': 'iframe' },
+      } as unknown as Request
+      const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+      let onError: ErrorHandler
+      let onProxyReq: ProxyReqFn
+
+      beforeEach(() => {
+        mockCreateProxyMiddleware.mockReturnValue(jest.fn() as unknown as MockProxyMiddleware)
+        plugin.start(oneApp({ name: 'Grafana' }), jest.fn())
+        const on = mockCreateProxyMiddleware.mock.calls[0]![0]['on'] as Record<string, unknown>
+        onError = on['error'] as ErrorHandler
+        onProxyReq = extractProxyReqHandler()
+      })
+
+      const pageFor = (req: Request, err: Error): string => {
+        const res = mockErrorResponse()
+        onError(err, req, res)
+        return (res.end as jest.Mock).mock.calls[0][0] as string
+      }
+
+      it('explains the problem on a page a person can read', () => {
+        const page = pageFor(pageLoad, refused)
+        expect(page).toContain('Grafana is not available right now')
+        expect(page).toContain('no app is running at this address')
+      })
+
+      it('logs a repeating problem once a minute, not once per request', () => {
+        const now = jest.spyOn(Date, 'now').mockReturnValue(0)
+        for (let i = 0; i < 5; i++) pageFor(pageLoad, refused)
+        expect(mockError).toHaveBeenCalledTimes(1)
+        pageFor(pageLoad, new Error('something else'))
+        expect(mockError).toHaveBeenCalledTimes(2)
+        now.mockReturnValue(60_000)
+        pageFor(pageLoad, new Error('something else'))
+        expect(mockError).toHaveBeenCalledTimes(3)
+        now.mockRestore()
+      })
+
+      it('gives up on a device that does not accept the connection', () => {
+        jest.useFakeTimers()
+        try {
+          const socket = Object.assign(new EventEmitter(), { connecting: true })
+          const proxyReq = { setHeader: jest.fn(), once: jest.fn(), destroy: jest.fn(), socket }
+          const req = { ...pageLoad, socket: {} } as unknown as Request
+          onProxyReq(proxyReq, req)
+          jest.advanceTimersByTime(9_999)
+          expect(proxyReq.destroy).not.toHaveBeenCalled()
+          jest.advanceTimersByTime(1)
+          expect(proxyReq.destroy).toHaveBeenCalledTimes(1)
+          expect(pageFor(req, new Error('no connection'))).toContain('The device did not answer')
+        } finally {
+          jest.useRealTimers()
+        }
+      })
+
+      it('lets a connected app take its time', () => {
+        jest.useFakeTimers()
+        try {
+          const socket = Object.assign(new EventEmitter(), { connecting: true })
+          const proxyReq = { setHeader: jest.fn(), once: jest.fn(), destroy: jest.fn(), socket }
+          onProxyReq(proxyReq, { ...pageLoad, socket: {} } as unknown as Request)
+          socket.emit('connect')
+          jest.advanceTimersByTime(60_000)
+          expect(proxyReq.destroy).not.toHaveBeenCalled()
+        } finally {
+          jest.useRealTimers()
+        }
+      })
+
+      it('recognises that the time limit set for the app was reached', () => {
+        const req = { ...pageLoad, socket: {} } as unknown as Request
+        const once = jest.fn((event: string, listener: () => void) => {
+          if (event === 'timeout') listener()
+        })
+        onProxyReq({ setHeader: jest.fn(), once }, req)
+        const hangUp = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+        expect(pageFor(req, hangUp)).toContain('The device did not answer')
+      })
     })
 
     it('error handler does not write headers if already sent', () => {
@@ -3056,7 +3149,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       plugin.start(oneApp(), jest.fn())
       const proxyReqHandler = extractProxyReqHandler()
 
-      const mockProxyReq = { setHeader: jest.fn() }
+      const mockProxyReq = { setHeader: jest.fn(), once: jest.fn() }
       proxyReqHandler(mockProxyReq, {
         socket: { remoteAddress: '10.0.0.1' },
         headers: { host: 'sk.example.com:3000' },
@@ -3258,12 +3351,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const handler = registeredHandlers.get('/proxy/:appId')!
 
       const mockReq = { params: { appId: '00' } } as unknown as Request
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn().mockReturnThis(),
-      } as unknown as Response
+      const mockRes = mockErrorResponse()
       handler(mockReq, mockRes, jest.fn())
-      expect(mockRes.status).toHaveBeenCalledWith(404)
+      expect(mockRes.writeHead).toHaveBeenCalledWith(404, expect.anything())
     })
 
     it('blocks Azure cloud metadata host', () => {

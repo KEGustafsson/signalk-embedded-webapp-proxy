@@ -1,489 +1,452 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import React from 'react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import AppPanel from '../src/components/AppPanel'
+import type { AppInfo, AppStatus } from '../src/components/api'
 
-interface AppInfo {
-  index: number
-  name: string
-  appPath?: string
+const PLUGIN = '/plugins/signalk-embedded-webapp-proxy'
+const START = '#/e/signalk_embedded_webapp_proxy'
+
+const APPS: AppInfo[] = [
+  { index: 0, name: 'Grafana', appPath: 'grafana' },
+  { index: 1, name: 'Portainer', appPath: 'portainer' },
+  { index: 2, name: 'Node-RED' },
+  { index: 3, name: 'Freeboard', appPath: 'freeboard' },
+]
+
+let status: AppStatus[]
+let appsAnswer: () => Promise<unknown>
+
+const json = (body: unknown): Promise<unknown> =>
+  Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
+
+function serve(apps: AppInfo[]): void {
+  appsAnswer = () => json(apps)
 }
 
-function mockFetchApps(apps: AppInfo[]): void {
-  global.fetch = jest.fn().mockResolvedValue({
-    ok: true,
-    json: (): Promise<AppInfo[]> => Promise.resolve(apps),
+async function renderPanel(apps: AppInfo[] = APPS): Promise<void> {
+  serve(apps)
+  render(<AppPanel />)
+  await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
+  // Let the first status request finish.
+  await act(() => Promise.resolve())
+}
+
+const tile = (name: string): HTMLElement =>
+  within(screen.getByRole('list')).getByRole('link', { name: new RegExp(name) })
+const tabs = (): HTMLElement => screen.getByRole('navigation', { name: 'Switch app' })
+const switchTo = (name: string): void =>
+  void fireEvent.click(within(tabs()).getByRole('link', { name }))
+const openMenu = (app: string): void =>
+  void fireEvent.click(screen.getByRole('button', { name: `More for ${app}` }))
+
+/** The browser's Back button. */
+async function goBack(): Promise<void> {
+  await act(async () => {
+    const changed = new Promise((resolve) =>
+      window.addEventListener('hashchange', resolve, { once: true }),
+    )
+    window.history.back()
+    await changed
+    // Let the list of apps finish its first status request.
+    await new Promise((resolve) => setTimeout(resolve))
   })
 }
 
-function mockFetchError(): void {
-  global.fetch = jest.fn().mockRejectedValue(new Error('Network error'))
-}
+beforeEach(() => {
+  status = []
+  serve(APPS)
+  window.history.replaceState(null, '', `/admin/${START}`)
+  window.localStorage.clear()
+  global.fetch = jest.fn((url: string) =>
+    url === `${PLUGIN}/apps` ? appsAnswer() : json(status),
+  ) as unknown as typeof fetch
+})
 
-function mockFetchHttpError(status: number): void {
-  global.fetch = jest.fn().mockResolvedValue({ ok: false, status })
-}
+afterEach(() => {
+  jest.restoreAllMocks()
+})
 
-describe('AppPanel', () => {
-  beforeEach(() => {
+describe('before there is anything to show', () => {
+  it('says that it is loading', () => {
+    appsAnswer = () => new Promise(() => undefined)
+    render(<AppPanel />)
+    expect(screen.getByRole('status')).toHaveTextContent('Loading')
+  })
+
+  it('invites a new user to add an app', async () => {
+    await renderPanel([])
+    expect(screen.getByRole('heading', { name: 'Add your first app' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add an app' })).toHaveAttribute(
+      'href',
+      '#/serverConfiguration/plugins/signalk-embedded-webapp-proxy',
+    )
+  })
+
+  it('offers to try again when the server does not answer', async () => {
+    appsAnswer = () => Promise.reject(new Error('Network error'))
+    render(<AppPanel />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
+
+    serve(APPS)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+  })
+
+  it('treats a server error like no answer', async () => {
+    appsAnswer = () => Promise.resolve({ ok: false, status: 500 })
+    render(<AppPanel />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
+  })
+
+  it.each([401, 403])('asks to log in when the server answers %i', async (code) => {
+    appsAnswer = () => Promise.resolve({ ok: false, status: code })
+    render(<AppPanel />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only Signal K administrators')
+    expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '#/login')
+  })
+
+  it('stops the request when the panel is closed', () => {
+    appsAnswer = () => new Promise(() => undefined)
+    const { unmount } = render(<AppPanel />)
+    const { signal } = (global.fetch as jest.Mock).mock.calls[0][1] as { signal: AbortSignal }
+    unmount()
+    expect(signal.aborted).toBe(true)
+  })
+})
+
+describe('the list of apps', () => {
+  it('shows every app with its status in words', async () => {
+    status = [
+      { index: 0, online: true },
+      { index: 1, online: false, reason: 'refused' },
+      { index: 2, online: false, reason: 'certificate' },
+    ]
+    await renderPanel()
+    await waitFor(() => expect(tile('Grafana')).toHaveTextContent('Ready'))
+    expect(tile('Portainer')).toHaveTextContent('Not running')
+    expect(tile('Node-RED')).toHaveTextContent('Certificate not trusted')
+    expect(tile('Freeboard')).toHaveTextContent('Checking')
+  })
+
+  it('keeps the status up to date', async () => {
     jest.useFakeTimers()
+    try {
+      status = [{ index: 0, online: false, reason: 'refused' }]
+      await renderPanel()
+      await waitFor(() => expect(tile('Grafana')).toHaveTextContent('Not running'))
+      status = [{ index: 0, online: true }]
+      await act(() => jest.advanceTimersByTimeAsync(15_000))
+      expect(tile('Grafana')).toHaveTextContent('Ready')
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
-  afterEach(() => {
-    jest.useRealTimers()
-    jest.restoreAllMocks()
+  it('remembers the status while an app is open', async () => {
+    status = [{ index: 0, online: true }]
+    await renderPanel()
+    await waitFor(() => expect(tile('Grafana')).toHaveTextContent('Ready'))
+    fireEvent.click(tile('Grafana'))
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    expect(tile('Grafana')).toHaveTextContent('Ready')
   })
 
-  describe('loading state', () => {
-    it('shows loading message while fetch is pending', () => {
-      // fetch never resolves during this test
-      global.fetch = jest.fn().mockReturnValue(new Promise(() => {}))
-      render(<AppPanel />)
-      expect(screen.getByText(/Loading/i)).toBeInTheDocument()
-    })
+  it('opens an app with one tap', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Portainer'))
+    expect(screen.getByTitle('Portainer')).toHaveAttribute('src', `${PLUGIN}/proxy/portainer/`)
+    expect(screen.queryByRole('heading', { name: 'Apps' })).not.toBeInTheDocument()
   })
 
-  describe('empty state', () => {
-    it('shows configure message when no apps are returned', async () => {
-      mockFetchApps([])
-      render(<AppPanel />)
-      expect(await screen.findByText(/No web applications configured/i)).toBeInTheDocument()
-    })
-
-    it('shows error message when fetch fails', async () => {
-      mockFetchError()
-      render(<AppPanel />)
-      expect(await screen.findByText(/Unable to load the application list/i)).toBeInTheDocument()
-    })
-
-    it('shows error message when server returns non-2xx', async () => {
-      mockFetchHttpError(500)
-      render(<AppPanel />)
-      expect(await screen.findByText(/Unable to load the application list/i)).toBeInTheDocument()
-    })
-
-    it('silently ignores AbortError when fetch is cancelled on unmount', async () => {
-      const abortError = new DOMException('Aborted', 'AbortError')
-      global.fetch = jest.fn().mockRejectedValue(abortError)
-      render(<AppPanel />)
-      // AbortError is caught and suppressed; setLoadError is not called.
-      // setLoading(false) fires via finally, leaving apps=[] with no error flag.
-      expect(await screen.findByText(/No web applications configured/i)).toBeInTheDocument()
-      expect(screen.queryByText(/Unable to load/i)).not.toBeInTheDocument()
-    })
+  it('uses the position of an app that has no path of its own', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Node-RED'))
+    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/proxy/2/`)
   })
 
-  describe('single app', () => {
-    const singleApp: AppInfo[] = [{ index: 0, name: 'Portainer CE' }]
+  it('leaves Ctrl+click to the browser, which opens a new tab', async () => {
+    await renderPanel()
+    expect(tile('Grafana')).toHaveAttribute('href', `${START}?app=grafana`)
+    expect(fireEvent.click(tile('Grafana'), { ctrlKey: true })).toBe(true)
+    expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
+  })
+})
 
-    it('auto-selects and renders iframe when only one app is configured', async () => {
-      mockFetchApps(singleApp)
-      render(<AppPanel />)
-      const iframe = await screen.findByTitle('Portainer CE')
-      expect(iframe).toBeInTheDocument()
-      expect(iframe.tagName).toBe('IFRAME')
-    })
-
-    it('iframe points to the correct proxy path', async () => {
-      mockFetchApps(singleApp)
-      render(<AppPanel />)
-      const iframe = await screen.findByTitle('Portainer CE')
-      expect(iframe).toHaveAttribute('src', '/plugins/signalk-embedded-webapp-proxy/proxy/0/')
-    })
-
-    it('does not render a dropdown for a single app', async () => {
-      mockFetchApps(singleApp)
-      render(<AppPanel />)
-      await screen.findByTitle('Portainer CE') // wait for load
-      expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
-    })
-
-    it('iframe has sandbox attribute', async () => {
-      mockFetchApps(singleApp)
-      render(<AppPanel />)
-      const iframe = await screen.findByTitle('Portainer CE')
-      expect(iframe).toHaveAttribute(
-        'sandbox',
-        'allow-scripts allow-same-origin allow-forms allow-popups',
-      )
-    })
-
-    it('iframe has referrerPolicy attribute', async () => {
-      mockFetchApps(singleApp)
-      render(<AppPanel />)
-      const iframe = await screen.findByTitle('Portainer CE')
-      expect(iframe).toHaveAttribute('referrerPolicy', 'no-referrer')
-    })
-
-    it('iframe uses appPath in src when available', async () => {
-      mockFetchApps([{ index: 0, name: 'Portainer CE', appPath: 'portainer' }])
-      render(<AppPanel />)
-      const iframe = await screen.findByTitle('Portainer CE')
-      expect(iframe).toHaveAttribute(
-        'src',
-        '/plugins/signalk-embedded-webapp-proxy/proxy/portainer/',
-      )
-    })
-
-    it('iframe has no border', async () => {
-      mockFetchApps(singleApp)
-      render(<AppPanel />)
-      const iframe = await screen.findByTitle('Portainer CE')
-      expect(iframe).toHaveStyle({ borderWidth: '0' })
-    })
-
-    it('iframe fills available width', async () => {
-      mockFetchApps(singleApp)
-      render(<AppPanel />)
-      const iframe = await screen.findByTitle('Portainer CE')
-      expect(iframe).toHaveStyle({ width: '100%' })
-    })
+describe('what is shown first', () => {
+  it('opens the only app right away', async () => {
+    await renderPanel(APPS.slice(0, 1))
+    expect(screen.getByTitle('Grafana')).toBeInTheDocument()
   })
 
-  describe('multiple apps', () => {
-    const twoApps: AppInfo[] = [
-      { index: 0, name: 'Portainer CE' },
-      { index: 1, name: 'Grafana' },
-    ]
-
-    it('renders a dropdown when multiple apps are configured', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      expect(await screen.findByRole('combobox')).toBeInTheDocument()
-    })
-
-    it('dropdown lists all configured apps', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      await screen.findByRole('combobox')
-      expect(screen.getByRole('option', { name: 'Portainer CE' })).toBeInTheDocument()
-      expect(screen.getByRole('option', { name: 'Grafana' })).toBeInTheDocument()
-    })
-
-    it('does not render an iframe before an app is selected', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      await screen.findByRole('combobox')
-      expect(screen.queryByTitle('Portainer CE')).not.toBeInTheDocument()
-      expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
-    })
-
-    it('shows select prompt before selection', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      expect(await screen.findByText(/Select an application above/i)).toBeInTheDocument()
-    })
-
-    it('renders iframe with correct src after selecting an app', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '1' } })
-      })
-
-      const iframe = screen.getByTitle('Grafana')
-      expect(iframe).toBeInTheDocument()
-      expect(iframe).toHaveAttribute('src', '/plugins/signalk-embedded-webapp-proxy/proxy/1/')
-    })
-
-    it('iframe title matches the selected app name', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-
-      expect(screen.getByTitle('Portainer CE')).toBeInTheDocument()
-    })
-
-    it('swaps iframe when a different app is selected', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-      expect(screen.getByTitle('Portainer CE')).toHaveAttribute(
-        'src',
-        '/plugins/signalk-embedded-webapp-proxy/proxy/0/',
-      )
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '1' } })
-      })
-      expect(screen.queryByTitle('Portainer CE')).not.toBeInTheDocument()
-      expect(screen.getByTitle('Grafana')).toHaveAttribute(
-        'src',
-        '/plugins/signalk-embedded-webapp-proxy/proxy/1/',
-      )
-    })
+  it('opens the app named in the address', async () => {
+    window.location.hash = `${START}?app=portainer`
+    await renderPanel()
+    expect(screen.getByTitle('Portainer')).toBeInTheDocument()
   })
 
-  describe('toolbar auto-hide', () => {
-    const twoApps: AppInfo[] = [
-      { index: 0, name: 'Portainer CE' },
-      { index: 1, name: 'Grafana' },
-    ]
-
-    it('toolbar is visible initially before any selection', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      await screen.findByRole('combobox')
-      const toolbar = screen.getByTestId('toolbar')
-      expect(toolbar).toHaveStyle({ top: '0px' })
-    })
-
-    it('toolbar stays visible indefinitely while no app is selected', async () => {
-      // The dropdown must remain reachable until the user picks an app —
-      // auto-hiding it before any selection would strand the user with no
-      // visible way to choose one.
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const toolbar = await screen.findByTestId('toolbar')
-
-      // Mouse leave shouldn't schedule a hide while nothing is selected.
-      act(() => {
-        fireEvent.mouseLeave(toolbar)
-      })
-      // Advance well past the auto-hide delay.
-      act(() => {
-        jest.advanceTimersByTime(10000)
-      })
-
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '0px' })
-      expect(screen.queryByTestId('hot-zone')).not.toBeInTheDocument()
-    })
-
-    it('toolbar hides after selecting an app and timeout elapses', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-
-      // Toolbar still visible immediately after selection
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '0px' })
-
-      // Advance past auto-hide delay
-      act(() => {
-        jest.advanceTimersByTime(3000)
-      })
-
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '-40px' })
-    })
-
-    it('hot zone appears when toolbar is hidden', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      // No hot zone while toolbar is visible
-      expect(screen.queryByTestId('hot-zone')).not.toBeInTheDocument()
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-      act(() => {
-        jest.advanceTimersByTime(3000)
-      })
-
-      // Hot zone appears when toolbar is hidden
-      expect(screen.getByTestId('hot-zone')).toBeInTheDocument()
-    })
-
-    it('hovering over hot zone reveals toolbar', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-      act(() => {
-        jest.advanceTimersByTime(3000)
-      })
-
-      // Toolbar is hidden
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '-40px' })
-
-      // Hover over hot zone
-      act(() => {
-        fireEvent.mouseEnter(screen.getByTestId('hot-zone'))
-      })
-
-      // Toolbar reappears
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '0px' })
-    })
-
-    it('toolbar stays visible while mouse is over it', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-
-      // Mouse enters toolbar — should cancel hide timer
-      act(() => {
-        fireEvent.mouseEnter(screen.getByTestId('toolbar'))
-      })
-
-      // Advance well past the hide delay
-      act(() => {
-        jest.advanceTimersByTime(10000)
-      })
-
-      // Toolbar still visible
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '0px' })
-    })
-
-    it('toolbar hides after mouse leaves it', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-
-      act(() => {
-        fireEvent.mouseEnter(screen.getByTestId('toolbar'))
-      })
-      act(() => {
-        fireEvent.mouseLeave(screen.getByTestId('toolbar'))
-      })
-
-      // Not hidden yet
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '0px' })
-
-      // Advance past delay
-      act(() => {
-        jest.advanceTimersByTime(3000)
-      })
-
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '-40px' })
-    })
-
-    it('does not show toolbar or hot zone for single app', async () => {
-      mockFetchApps([{ index: 0, name: 'Portainer CE' }])
-      render(<AppPanel />)
-      await screen.findByTitle('Portainer CE')
-      expect(screen.queryByTestId('toolbar')).not.toBeInTheDocument()
-      expect(screen.queryByTestId('hot-zone')).not.toBeInTheDocument()
-    })
+  it('shows the list when the address names an app that no longer exists', async () => {
+    window.location.hash = `${START}?app=removed`
+    await renderPanel()
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
   })
 
-  describe('fetch URL', () => {
-    it('fetches apps from the correct endpoint', async () => {
-      mockFetchApps([])
-      render(<AppPanel />)
-      await screen.findByText(/No web applications configured/i)
-      expect(global.fetch).toHaveBeenCalledWith(
-        '/plugins/signalk-embedded-webapp-proxy/apps',
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      )
-    })
+  it('can be any app the user chooses, until they change their mind', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Portainer'))
+    openMenu('Portainer')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBe('portainer')
 
-    it('aborts the in-flight fetch when unmounted before it resolves', () => {
-      // Captures the AbortSignal passed to fetch so we can verify the
-      // cleanup hook actually calls abort() on unmount — this exercises
-      // the controller.abort() return value of the useEffect, which is
-      // otherwise unobservable.
-      let capturedSignal: AbortSignal | undefined
-      global.fetch = jest.fn().mockImplementation((_url: string, opts: { signal: AbortSignal }) => {
-        capturedSignal = opts.signal
-        return new Promise(() => {
-          /* never resolves */
-        })
-      })
-      const { unmount } = render(<AppPanel />)
-      expect(capturedSignal).toBeDefined()
-      expect(capturedSignal?.aborted).toBe(false)
-      unmount()
-      expect(capturedSignal?.aborted).toBe(true)
-    })
+    openMenu('Portainer')
+    const item = screen.getByRole('menuitemcheckbox', { name: 'Show this app first' })
+    expect(item).toBeChecked()
+    fireEvent.click(item)
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBeNull()
   })
 
-  describe('accessibility', () => {
-    const twoApps: AppInfo[] = [
-      { index: 0, name: 'Portainer CE' },
-      { index: 1, name: 'Grafana' },
-    ]
+  it('opens the chosen first app', async () => {
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer')
+    await renderPanel()
+    expect(screen.getByTitle('Portainer')).toBeInTheDocument()
+  })
 
-    it('keyboard focus into the toolbar reveals it after auto-hide', async () => {
-      // Documented behaviour: keyboard users tabbing into the panel reveal
-      // the toolbar via the focusin handler on the toolbar div. Without
-      // this, AT users can never reach the hidden combobox.
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-      act(() => {
-        jest.advanceTimersByTime(3000)
-      })
-      // Sanity: toolbar is hidden.
-      expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '-40px' })
-
-      // Focusing into the toolbar reveals it.
-      act(() => {
-        fireEvent.focus(screen.getByTestId('toolbar'))
-      })
-      await waitFor(() => expect(screen.getByTestId('toolbar')).toHaveStyle({ top: '0px' }))
+  it('works when the browser blocks storage', async () => {
+    jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
     })
-
-    it('hot zone is hidden from assistive technology', async () => {
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-      act(() => {
-        jest.advanceTimersByTime(3000)
-      })
-      expect(screen.getByTestId('hot-zone')).toHaveAttribute('aria-hidden', 'true')
+    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
     })
+    await renderPanel()
+    fireEvent.click(tile('Portainer'))
+    openMenu('Portainer')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
+    expect(screen.getByTitle('Portainer')).toBeInTheDocument()
+  })
+})
 
-    it('blur with relatedTarget inside the toolbar does not start a new hide timer', async () => {
-      // UX: blur whose relatedTarget is still inside the toolbar must not
-      // re-schedule a hide — otherwise focus moving between sibling controls
-      // within the toolbar would race the user's interaction.
-      mockFetchApps(twoApps)
-      render(<AppPanel />)
-      const select = await screen.findByRole('combobox')
-      act(() => {
-        fireEvent.change(select, { target: { value: '0' } })
-      })
-      const toolbar = screen.getByTestId('toolbar')
-      // Cancel the timer that the select-change started by mouse-entering
-      // the toolbar — this puts us in a known no-pending-timer state.
-      act(() => {
-        fireEvent.mouseEnter(toolbar)
-      })
-      act(() => {
-        jest.advanceTimersByTime(10000)
-      })
-      expect(toolbar).toHaveStyle({ top: '0px' })
+describe('switching between apps', () => {
+  it('marks the current app and keeps the bar on screen', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    expect(within(tabs()).getByRole('link', { current: 'page' })).toHaveTextContent('Grafana')
+    switchTo('Portainer')
+    expect(within(tabs()).getByRole('link', { current: 'page' })).toHaveTextContent('Portainer')
+  })
 
-      // Now fire blur whose relatedTarget is the select inside the toolbar.
-      // The guard short-circuits scheduleHide, so no new timer starts.
-      act(() => {
-        fireEvent.blur(toolbar, { relatedTarget: select })
-      })
-      act(() => {
-        jest.advanceTimersByTime(10000)
-      })
-      expect(toolbar).toHaveStyle({ top: '0px' })
+  it('keeps an app running in the background, so nothing typed is lost', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    const frame = screen.getByTitle('Grafana')
+    switchTo('Portainer')
+    expect(frame).toBeInTheDocument()
+    expect(frame).not.toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    fireEvent.click(tile('Grafana'))
+    expect(screen.getByTitle('Grafana')).toBe(frame)
+    expect(frame).toBeVisible()
+  })
+
+  it('stops the app that was used longest ago when too many are running', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    switchTo('Portainer')
+    switchTo('Node-RED')
+    switchTo('Freeboard')
+    expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
+    for (const name of ['Portainer', 'Node-RED', 'Freeboard']) {
+      expect(screen.getByTitle(name)).toBeInTheDocument()
+    }
+  })
+
+  it('returns to the previous app and then to the list with the Back button', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    switchTo('Portainer')
+    await goBack()
+    expect(screen.getByTitle('Grafana')).toBeVisible()
+    await goBack()
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+  })
+})
+
+describe('an open app', () => {
+  it('shows what is happening until the app has loaded', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    expect(screen.getByRole('status')).toHaveTextContent('Opening Grafana')
+    fireEvent.load(screen.getByTitle('Grafana'))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('may use dialogs, downloads and log-in cookies, but not replace the whole page', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    const frame = screen.getByTitle('Grafana')
+    const allowed = frame.getAttribute('sandbox')!.split(' ')
+    expect(allowed).toEqual(
+      expect.arrayContaining(['allow-same-origin', 'allow-modals', 'allow-downloads']),
+    )
+    expect(allowed.some((token) => token.startsWith('allow-top-navigation'))).toBe(false)
+    expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
+  })
+
+  it('can be reloaded, staying on the page it shows', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    const reload = jest.fn()
+    Object.defineProperty(screen.getByTitle('Grafana'), 'contentWindow', {
+      value: { location: { reload } },
     })
+    openMenu('Grafana')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes back to its start page when it has left for another site', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    const frame = screen.getByTitle('Grafana')
+    Object.defineProperty(frame, 'contentWindow', {
+      get: () => {
+        throw new DOMException('cross-origin', 'SecurityError')
+      },
+    })
+    const setSrc = jest.spyOn(HTMLIFrameElement.prototype, 'src', 'set')
+    openMenu('Grafana')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
+    expect(setSrc).toHaveBeenCalledWith(`${PLUGIN}/proxy/grafana/`)
+  })
+})
+
+describe('the menu', () => {
+  beforeEach(async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    openMenu('Grafana')
+  })
+
+  it('offers the app in a browser tab of its own', () => {
+    const item = screen.getByRole('menuitem', { name: 'Open in a new browser tab' })
+    expect(item).toHaveAttribute('href', `${PLUGIN}/proxy/grafana/`)
+    expect(item).toHaveAttribute('target', '_blank')
+  })
+
+  it('can be used with the keyboard', () => {
+    const menu = screen.getByRole('menu')
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^=menuitem]'))
+    expect(items[0]).toHaveFocus()
+    fireEvent.keyDown(menu, { key: 'ArrowDown' })
+    expect(items[1]).toHaveFocus()
+    fireEvent.keyDown(menu, { key: 'ArrowUp' })
+    fireEvent.keyDown(menu, { key: 'ArrowUp' })
+    expect(items.at(-1)).toHaveFocus()
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More for Grafana' })).toHaveFocus()
+  })
+
+  it('closes when the user taps elsewhere, also inside the app', () => {
+    fireEvent.pointerDown(screen.getByRole('menu'))
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    openMenu('Grafana')
+    fireEvent.blur(window)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+})
+
+describe('full screen', () => {
+  const enter = (): void =>
+    void fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+  const showBar = (): void =>
+    void fireEvent.click(screen.getByRole('button', { name: 'Show the app bar' }))
+
+  beforeEach(async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+  })
+
+  it('gives the app all the room, with a handle to get the bar back', () => {
+    enter()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    showBar()
+    expect(tabs()).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
+    expect(tabs()).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show the app bar' })).not.toBeInTheDocument()
+  })
+
+  it('hides the bar again after switching, and when the user returns to the app', () => {
+    enter()
+    showBar()
+    switchTo('Portainer')
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    showBar()
+    fireEvent.blur(window)
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  })
+
+  it('can be left from the list of apps', () => {
+    enter()
+    showBar()
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
+    expect(screen.queryByRole('button', { name: 'Exit full screen' })).not.toBeInTheDocument()
+  })
+
+  it('ends with the Escape key', () => {
+    enter()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(tabs()).toBeInTheDocument()
+  })
+
+  it('uses the whole screen where the browser allows it', () => {
+    const request = jest.fn().mockResolvedValue(undefined)
+    const exit = jest.fn().mockResolvedValue(undefined)
+    Object.assign(HTMLElement.prototype, { requestFullscreen: request })
+    Object.assign(document, { exitFullscreen: exit })
+    let element: Element | null = null
+    Object.defineProperty(document, 'fullscreenElement', { get: () => element, configurable: true })
+    try {
+      enter()
+      expect(request).toHaveBeenCalledTimes(1)
+      element = document.body
+      fireEvent(document, new Event('fullscreenchange'))
+      showBar()
+      fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
+      expect(exit).toHaveBeenCalledTimes(1)
+
+      enter()
+      element = null // left with the browser's own control
+      fireEvent(document, new Event('fullscreenchange'))
+      expect(tabs()).toBeInTheDocument()
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+      Reflect.deleteProperty(document, 'exitFullscreen')
+      Reflect.deleteProperty(document, 'fullscreenElement')
+    }
+  })
+})
+
+describe('the height of the panel', () => {
+  const panel = (): HTMLElement => document.querySelector<HTMLElement>('.ewp')!
+
+  it('takes the rest of the window when the admin page does not give it a height', async () => {
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ top: 64 } as DOMRect)
+    await renderPanel()
+    expect(panel()).toHaveStyle({ height: 'calc(100vh - 64px)' })
+  })
+
+  it('fills the box the admin page made for it', async () => {
+    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(655)
+    await renderPanel()
+    expect(panel()).toHaveStyle({ height: '100%' })
   })
 })

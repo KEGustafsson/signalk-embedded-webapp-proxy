@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A list of apps with one-tap access that shows whether each app is ready
+  and, if not, why. It replaces the dropdown.
+- An app bar that stays on screen, so apps can be switched on a touch screen.
+  The old toolbar hid itself and came back only when a mouse pointer touched a
+  6-pixel strip.
+- Full screen mode, with a handle to bring the bar back.
+- The last three apps keep running in the background while you use another one.
+- The open app is part of the page address: the browser's Back button returns
+  to the list, a reload keeps the app open, and apps can be bookmarked.
+- "Show this app first" for each browser.
+- When an app cannot be reached, a page explains the cause in plain language
+  and opens the app by itself once it answers. Background requests of the app
+  still get JSON, now with a `reason`.
+- `GET /plugins/signalk-embedded-webapp-proxy/status` reports which apps can
+  be reached.
+
+### Changed
+
+- Embedded apps may show dialogs and start downloads. Before, buttons that ask
+  for confirmation, such as "Delete", silently did nothing.
+- A device that does not accept the connection is given up on after
+  10 seconds instead of about two minutes.
+- A repeating proxy error is logged once a minute per app, not once per
+  request.
+
+### Fixed
+
+- The panel failed with "Something went wrong" on servers whose admin UI uses
+  an older React version, for example Signal K 2.13.
+- The bottom of every embedded app was hidden behind the footer of the admin
+  UI.
+
 ## [0.7.1] - 2026-08-07
 
 ### Added

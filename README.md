@@ -2,7 +2,7 @@
 
 SignalK embedded webapp plugin that acts as a general reverse proxy, letting you embed any web application into the SignalK admin UI.
 
-Configure one or more applications (Portainer CE, Grafana, Node-RED, etc.). A selector UI lets you switch between them directly from the SignalK webapp panel.
+Configure one or more applications (Portainer CE, Grafana, Node-RED, etc.). They appear as a list of apps in the SignalK webapp panel, where you can open them and switch between them with one tap.
 
 ## Screenshots
 
@@ -83,10 +83,20 @@ Once the plugin is enabled and configured:
 1. Open the SignalK admin UI
 2. Navigate to **Webapps**
 3. Click **Embedded Webapp Proxy**
-4. If multiple apps are configured, select one from the dropdown
-5. The selected application loads embedded in the SignalK admin UI
+4. Tap an app to open it
 
-If only one application is configured, it loads automatically without requiring a selection.
+The list shows for each app whether it is ready. If it is not, it says why, for example _Not running_ or _Certificate not trusted_.
+
+While an app is open, a bar above it lets you:
+
+- **Switch to another app.** The last three apps keep running in the background, so switching back is instant and nothing you typed is lost.
+- **Go back to the list** with **Apps**, or with the browser's Back button.
+- **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
+- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser.
+
+If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it.
+
+If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers.
 
 ## Proxy URL structure
 
@@ -112,6 +122,21 @@ The list of configured apps (name, index, appPath) is also available as JSON:
 ```http
 GET /plugins/signalk-embedded-webapp-proxy/apps
 ```
+
+Whether each app can be reached right now, and if not, why:
+
+```http
+GET /plugins/signalk-embedded-webapp-proxy/status
+```
+
+```json
+[
+  { "index": 0, "online": true },
+  { "index": 1, "online": false, "reason": "refused" }
+]
+```
+
+`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`.
 
 ## Application-specific setup notes
 
@@ -214,7 +239,9 @@ This plugin serves an app at a sub-path it doesn't natively know about (`/plugin
 
 ## Troubleshooting
 
-### Application not loading (503 error)
+### An app shows "is not available right now"
+
+The page names the cause and what to do about it. The address and the exact error are under **Technical details**. In general:
 
 - Ensure the target application is running and reachable from the SignalK host
 - Verify the application URL in the plugin settings

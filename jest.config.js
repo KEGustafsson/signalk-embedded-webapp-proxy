@@ -9,13 +9,13 @@ module.exports = {
       displayName: 'plugin',
       preset: 'ts-jest',
       testEnvironment: 'node',
-      testMatch: ['<rootDir>/test/index.test.ts'],
+      testMatch: ['<rootDir>/test/**/*.test.ts'],
     },
     {
       displayName: 'ui',
       preset: 'ts-jest',
       testEnvironment: 'jsdom',
-      testMatch: ['<rootDir>/test/AppPanel.test.tsx'],
+      testMatch: ['<rootDir>/test/**/*.test.tsx'],
     },
   ],
 }
