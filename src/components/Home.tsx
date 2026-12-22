@@ -3,6 +3,7 @@ import { FAILURE_TEXT } from '../shared/failure'
 import { appKey, type AppInfo, type AppStatus } from './api'
 import { AppBadge, Icon } from './icons'
 import { AppLink } from './AppLink'
+import { statusKey } from './status'
 
 const StatusLine: React.FC<{ status: AppStatus | undefined }> = ({ status }) => {
   if (!status) return <span className="ewp-tile-status">Checking…</span>
@@ -12,7 +13,7 @@ const StatusLine: React.FC<{ status: AppStatus | undefined }> = ({ status }) => 
 
 interface HomeProps {
   apps: AppInfo[]
-  /** By id of the app. Apps that have not been checked yet are missing. */
+  /** By statusKey. Apps that have not been checked yet are missing. */
   status: Map<string, AppStatus>
   onOpen: (key: string) => void
   onSetup: () => void
@@ -58,7 +59,7 @@ export const Home: React.FC<HomeProps> = ({
               <AppBadge name={app.name} icon={app.icon} />
               <span className="ewp-tile-text">
                 <span className="ewp-tile-name">{app.name}</span>
-                <StatusLine status={status.get(app.id)} />
+                <StatusLine status={status.get(statusKey(app))} />
               </span>
             </AppLink>
           </li>

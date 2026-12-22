@@ -19,7 +19,7 @@ function write(name: string, value: string | null): void {
   }
 }
 
-/** The app to show when the panel opens, instead of the list of apps. */
+/** Reference (see appRef) of the app to show when the panel opens, instead of the list of apps. */
 export const readFirstApp = (): string | null => read('firstApp')
 export const saveFirstApp = (key: string | null): void => write('firstApp', key)
 

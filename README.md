@@ -109,6 +109,8 @@ If only one app is configured, it opens right away. The address in the browser a
 
 If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers.
 
+When the settings are changed on another device, the panel shows the new list within a minute, and closes apps that were removed or replaced.
+
 ## Proxy URL structure
 
 Each application is accessible by its numeric index:

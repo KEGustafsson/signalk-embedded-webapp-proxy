@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http'
+import { runInNewContext } from 'vm'
 import { ERROR_HEADER, isPageLoad, sendError, unreachableAnswer } from '../src/error-page'
 
 const request = (headers: Record<string, string>, method = 'GET'): IncomingMessage =>
@@ -10,7 +11,7 @@ const PAGE = { ...HTML, 'upgrade-insecure-requests': '1' }
 
 function answerTo(req: IncomingMessage, name = 'Grafana') {
   const res = { writeHead: jest.fn(), end: jest.fn() }
-  sendError(req, res as unknown as ServerResponse, unreachableAnswer(name, 'refused'))
+  sendError(req, res as unknown as ServerResponse, unreachableAnswer(name, 'id-1', 'refused'))
   const [status, headers] = res.writeHead.mock.calls[0] as [number, Record<string, string>]
   return { status, headers, body: (res.end.mock.calls[0] as [string])[0] }
 }
@@ -36,7 +37,7 @@ describe('sendError', () => {
     expect(headers['Content-Type']).toContain('text/html')
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
-    expect(body).toContain('data-code="refused"')
+    expect(body).toContain('data-code="refused" data-app="id-1"')
   })
 
   it('runs its own script and nothing else', () => {
@@ -57,5 +58,129 @@ describe('sendError', () => {
     expect(status).toBe(502)
     expect(JSON.parse(body)).toEqual({ error: 'Application is not reachable', reason: 'refused' })
     expect(headers[ERROR_HEADER]).toBe('refused')
+  })
+})
+
+describe('the script of the error page', () => {
+  type Listener = () => void
+  let click: Listener
+  let tick: () => Promise<void>
+  let answers: (string | null | Error)[]
+  let requests: { headers: Record<string, string> }[]
+  let reload: jest.Mock
+  let state: { textContent: string }
+  let intervalMs: number
+  let stopped: boolean
+  let night: boolean
+  /** What the page around the error page looks like. Missing when it is opened on its own. */
+  let panel: { isNight: boolean } | undefined
+
+  /** Runs the script like a browser would, with just enough of a page around it. */
+  function open(code: string, app: string): void {
+    const { body } = answerTo(request(PAGE))
+    const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
+    answers = []
+    requests = []
+    reload = jest.fn()
+    state = { textContent: '' }
+    stopped = false
+    const button = { addEventListener: (_: string, listener: Listener) => (click = listener) }
+    const document = {
+      hidden: false,
+      body: {
+        getAttribute: (name: string) => (name === 'data-code' ? code : app),
+        classList: { toggle: (_: string, on: boolean) => (night = on) },
+      },
+      getElementById: (id: string) => (id === 'retry' ? button : state),
+    }
+    const fetchPage = (
+      _url: string,
+      init: { headers: Record<string, string> },
+    ): Promise<unknown> => {
+      requests.push(init)
+      const answer = answers.shift()
+      if (answer instanceof Error) return Promise.reject(answer)
+      return Promise.resolve({ headers: { get: () => answer } })
+    }
+    const setInterval = (check: Listener, ms: number): number => {
+      intervalMs = ms
+      tick = async () => {
+        if (!stopped) check()
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      return 1
+    }
+    const window = {}
+    const parent = panel ? { document: { querySelector: () => panel?.isNight || null } } : window
+    runInNewContext(script, {
+      window,
+      parent,
+      matchMedia: () => ({ matches: true }),
+      document,
+      location: { href: '/proxy/grafana/', reload },
+      fetch: fetchPage,
+      setInterval,
+      clearInterval: () => (stopped = true),
+      setTimeout,
+      clearTimeout,
+      AbortController,
+    })
+  }
+
+  it('uses the colours of the panel, or of the device when opened on its own', () => {
+    panel = { isNight: false }
+    open('refused', 'id-1')
+    expect(night).toBe(false)
+    panel = { isNight: true }
+    open('refused', 'id-1')
+    expect(night).toBe(true)
+    panel = undefined
+    open('refused', 'id-1')
+    expect(night).toBe(true)
+  })
+
+  it('waits as long as the problem is the same, then opens the app', async () => {
+    open('refused', 'id-1')
+    answers = ['refused', new Error('offline'), null]
+    await tick()
+    await tick()
+    expect(reload).not.toHaveBeenCalled()
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(requests[0]!.headers).toEqual({
+      Accept: 'text/html',
+      'X-Embedded-Webapp-Proxy-App': 'id-1',
+    })
+  })
+
+  it('shows another problem when there is one', async () => {
+    open('refused', 'id-1')
+    answers = ['unusable-page']
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops when its address leads to another app', async () => {
+    open('refused', 'id-1')
+    answers = ['changed', null]
+    await tick()
+    await tick()
+    expect(reload).not.toHaveBeenCalled()
+    expect(requests).toHaveLength(1)
+    expect(state.textContent).toContain('settings of this app were changed')
+  })
+
+  it('leaves the decision to the browser when the user tries again', () => {
+    open('refused', 'id-1')
+    click()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks a page that cannot be used less often, and names no app if there is none', async () => {
+    open('unusable-page', '')
+    expect(intervalMs).toBe(30_000)
+    answers = ['unusable-page']
+    await tick()
+    expect(requests[0]!.headers).toEqual({ Accept: 'text/html' })
   })
 })

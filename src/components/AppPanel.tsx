@@ -1,17 +1,8 @@
 import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
-import {
-  appKey,
-  fetchApps,
-  fetchAppsAfterSaving,
-  loadEntries,
-  NotAllowedError,
-  saveEntries,
-  type AppEntry,
-  type AppInfo,
-  type AppStatus,
-} from './api'
+import { appKey, appRef, loadEntries, saveEntries, type AppEntry, type AppInfo } from './api'
+import { useApps } from './apps'
 import { Home } from './Home'
 import { AppBadge, Icon } from './icons'
 import { Divider } from './Divider'
@@ -27,8 +18,6 @@ import { STYLES } from './styles'
 // and nothing typed is lost. Each one costs memory, so there is a limit.
 const MAX_RUNNING_APPS = 3
 
-type LoadState = 'loading' | 'ready' | 'failed' | 'not-allowed'
-
 const Note: React.FC<{ title: string; children: React.ReactNode; alert?: boolean }> = ({
   title,
   children,
@@ -40,17 +29,9 @@ const Note: React.FC<{ title: string; children: React.ReactNode; alert?: boolean
   </div>
 )
 
-function sameIds(apps: AppInfo[], status: Map<string, AppStatus>): boolean {
-  const ids = new Set(apps.map((app) => app.id))
-  return ids.size === status.size && Array.from(ids).every((id) => status.has(id))
-}
-
 const AppPanel: React.FC = () => {
   const root = React.useRef<HTMLDivElement>(null)
   const frames = React.useRef(new Map<string, HTMLIFrameElement>())
-  const [apps, setApps] = React.useState<AppInfo[]>([])
-  const [state, setState] = React.useState<LoadState>('loading')
-  const [attempt, setAttempt] = React.useState(0)
   const [running, setRunning] = React.useState<string[]>([])
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
@@ -64,53 +45,33 @@ const AppPanel: React.FC = () => {
   const fullScreen = useFullScreen(root)
   const height = usePanelHeight(root, fullScreen.active)
 
+  const { apps, state, retry, reloadAfterRestart } = useApps(currentKey)
+
   React.useEffect(() => {
-    // AbortController so an in-flight fetch from a previous mount/render does
-    // not call setState after unmount.
-    const controller = new AbortController()
-    fetchApps(controller.signal).then(
-      (list) => {
-        setApps(list)
-        setState('ready')
-        if (list.length === 0) return
-        const first = list.length === 1 ? list[0] : list.find((a) => appKey(a) === readFirstApp())
-        if (first && readPlace().app === null) replace(appKey(first))
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return
-        setState(error instanceof NotAllowedError ? 'not-allowed' : 'failed')
-      },
-    )
-    return () => controller.abort()
-  }, [attempt, replace])
+    if (state !== 'ready' || readPlace().app !== null) return
+    const first = apps.length === 1 ? apps[0] : apps.find((app) => appRef(app) === readFirstApp())
+    if (first) replace(appKey(first))
+    // Only when the list has been loaded, not each time it changes.
+  }, [state, replace])
 
   const current = apps.find((app) => appKey(app) === currentKey)
   const beside =
     (hasRoomForTwo && apps.find((app) => app !== current && appKey(app) === besideKey)) || null
-  const runningKey = current && appKey(current)
-  const runningBeside = beside && appKey(beside)
+  const shown = current && appRef(current)
+  const shownBeside = beside && appRef(beside)
+  const besideNow = beside && appKey(beside)
   const settingUp = currentKey === SETUP
   const status = useStatus(apps.length > 0 && !current && !settingUp)
 
   React.useEffect(() => {
-    // The settings were changed elsewhere, so the list on screen is outdated.
-    const outdated = status.size > 0 && !sameIds(apps, status)
-    if (!outdated) return
-    const controller = new AbortController()
-    fetchApps(controller.signal).then(setApps, () => undefined)
-    return () => controller.abort()
-    // Only a new status can tell. Checking after each new list could go on forever.
-  }, [status])
-
-  React.useEffect(() => {
     setChoosing(false)
-    if (runningKey === undefined) return
-    const shown = runningBeside ? [runningKey, runningBeside] : [runningKey]
-    setRunning((keys) =>
-      [...shown, ...keys.filter((key) => !shown.includes(key))].slice(0, MAX_RUNNING_APPS),
+    if (shown === undefined) return
+    const both = shownBeside ? [shown, shownBeside] : [shown]
+    setRunning((refs) =>
+      [...both, ...refs.filter((ref) => !both.includes(ref))].slice(0, MAX_RUNNING_APPS),
     )
     setBarShown(false)
-  }, [runningKey, runningBeside])
+  }, [shown, shownBeside])
 
   React.useEffect(() => {
     if (!barShown) return
@@ -131,8 +92,8 @@ const AppPanel: React.FC = () => {
     }
   }
 
-  const toggleOpensFirst = (key: string): void => {
-    const next = firstApp === key ? null : key
+  const toggleOpensFirst = (app: AppInfo): void => {
+    const next = firstApp === appRef(app) ? null : appRef(app)
     setFirstApp(next)
     saveFirstApp(next)
   }
@@ -154,8 +115,8 @@ const AppPanel: React.FC = () => {
 
   /** Switch the first app. If the second one is chosen, the two trade places. */
   const switchTo = (key: string): void => {
-    if (current && key === runningBeside) open(key, appKey(current))
-    else open(key, runningBeside)
+    if (current && key === besideNow) open(key, appKey(current))
+    else open(key, besideNow)
     setBarShown(false)
   }
 
@@ -166,7 +127,7 @@ const AppPanel: React.FC = () => {
 
   const save = async (entries: AppEntry[]): Promise<void> => {
     await saveEntries(entries)
-    setApps(await fetchAppsAfterSaving(entries))
+    await reloadAfterRestart()
   }
 
   let content: React.ReactNode = null
@@ -189,15 +150,10 @@ const AppPanel: React.FC = () => {
   } else if (state === 'failed') {
     content = (
       <Note title="The apps could not be loaded" alert>
-        <p>Signal K did not answer. Check that the server is running, then try again.</p>
-        <button
-          type="button"
-          className="ewp-button ewp-primary"
-          onClick={() => {
-            setState('loading')
-            setAttempt(attempt + 1)
-          }}
-        >
+        <p>
+          Signal K or this plugin is not running. The apps appear here by themselves once it is.
+        </p>
+        <button type="button" className="ewp-button ewp-primary" onClick={retry}>
           Try again
         </button>
       </Note>
@@ -258,13 +214,13 @@ const AppPanel: React.FC = () => {
           night={night}
           onToggleNight={toggleNight}
           fullScreen={fullScreen.active}
-          opensFirst={firstApp === appKey(current)}
+          opensFirst={firstApp === appRef(current)}
           onHome={() => open(null)}
           onOpen={switchTo}
           onReload={() => reload(appKey(current))}
           onSetup={() => open(SETUP)}
           onToggleFullScreen={fullScreen.toggle}
-          onToggleOpensFirst={() => toggleOpensFirst(appKey(current))}
+          onToggleOpensFirst={() => toggleOpensFirst(current)}
         />
       )}
       {current && fullScreen.active && !barShown && (
@@ -282,13 +238,13 @@ const AppPanel: React.FC = () => {
       {/* Stays mounted behind the list of apps, so running apps keep their state. */}
       <div className={dragging ? 'ewp-stage ewp-dragging' : 'ewp-stage'} hidden={!current}>
         {apps
-          .filter((app) => areaOf(app) !== null || running.includes(appKey(app)))
+          .filter((app) => areaOf(app) !== null || running.includes(appRef(app)))
           .map((app) => {
             const key = appKey(app)
             return (
               <AppFrame
                 // Another app at the same address starts afresh.
-                key={`${key} ${app.id}`}
+                key={appRef(app)}
                 app={app}
                 area={areaOf(app)}
                 frameRef={(frame) => {
