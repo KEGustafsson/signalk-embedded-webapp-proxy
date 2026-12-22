@@ -132,10 +132,14 @@ body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
 .night button{background:#7fb2ff;color:#0b1a2b}.night #state{color:#8b9aa9}
 `
 
-// Checks in the background whether the page can be shown now, so nobody has to
-// keep trying while an app starts up. A check asks for the page like the browser
-// does, and leaves only for another answer than the one on screen. One that gets
-// no answer is given up, later than any reasonable app needs.
+// Checks in the background whether the page can be shown now, for as long as the
+// page is open: an app may be started hours later. A check asks for the page like
+// the browser does, and leaves only for another answer than the one on screen. A
+// single check without an answer is given up after 2 minutes, later than any
+// reasonable app needs, and the next one follows.
+//
+// The page stays with its app. While the plugin restarts it waits, and when its
+// address leads to another app or none, it stops.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
@@ -152,7 +156,8 @@ var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},12000
 if(app)headers['${APP_HEADER}']=app;
 fetch(location.href,{cache:'no-store',redirect:'manual',signal:abort.signal,headers:headers}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
-if(now==='changed'){clearInterval(timer);state.textContent='The settings of this app were changed.'}
+if(app&&now==='not-started')return;
+if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);state.textContent='The settings of this app were changed.'}
 else if(now!==code)location.reload();
 }).catch(function(){}).then(function(){clearTimeout(limit);running=false});
 }

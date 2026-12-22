@@ -1666,7 +1666,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
       // Which apps answer right now, and if not, why. Asked for by the app
       // list while it is on screen.
-      router.get('/status', (_req: Request, res: Response): void => {
+      router.get('/status', (req: Request, res: Response): void => {
+        if (!started) {
+          sendError(req, res, NOT_STARTED_ANSWER)
+          return
+        }
         res.setHeader('Cache-Control', 'no-store')
         void checkStatus().then((apps) => res.json(apps))
       })

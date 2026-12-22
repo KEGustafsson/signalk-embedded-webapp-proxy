@@ -2,7 +2,7 @@ import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
 import { appKey, appRef, loadEntries, saveEntries, type AppEntry, type AppInfo } from './api'
-import { useApps } from './apps'
+import { useApps, useOpenApp } from './apps'
 import { Home } from './Home'
 import { AppBadge, Icon } from './icons'
 import { Divider } from './Divider'
@@ -35,6 +35,7 @@ const AppPanel: React.FC = () => {
   const [running, setRunning] = React.useState<string[]>([])
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
+  const [closed, setClosed] = React.useState<string | null>(null)
   const [choosing, setChoosing] = React.useState(false)
   const [share, setShare] = React.useState(readShare)
   const [dragging, setDragging] = React.useState(false)
@@ -54,9 +55,25 @@ const AppPanel: React.FC = () => {
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
 
-  const current = apps.find((app) => appKey(app) === currentKey)
-  const beside =
-    (hasRoomForTwo && apps.find((app) => app !== current && appKey(app) === besideKey)) || null
+  const { app: current, gone } = useOpenApp(apps, currentKey)
+  const second = useOpenApp(apps, besideKey)
+  const beside = (hasRoomForTwo && second.app !== current && second.app) || null
+
+  React.useEffect(() => {
+    if (gone) {
+      setClosed(gone.name)
+      replace(null)
+    } else if (second.gone) replace(currentKey)
+  }, [gone, second.gone, currentKey, replace])
+
+  React.useEffect(() => {
+    // Apps that are gone must not take up room among the running ones.
+    const refs = new Set(apps.map(appRef))
+    setRunning((running) =>
+      running.every((ref) => refs.has(ref)) ? running : running.filter((ref) => refs.has(ref)),
+    )
+  }, [apps])
+
   const shown = current && appRef(current)
   const shownBeside = beside && appRef(beside)
   const besideNow = beside && appKey(beside)
@@ -71,6 +88,7 @@ const AppPanel: React.FC = () => {
       [...both, ...refs.filter((ref) => !both.includes(ref))].slice(0, MAX_RUNNING_APPS),
     )
     setBarShown(false)
+    setClosed(null)
   }, [shown, shownBeside])
 
   React.useEffect(() => {
@@ -177,6 +195,7 @@ const AppPanel: React.FC = () => {
       <Home
         apps={apps}
         status={status}
+        closed={closed}
         onOpen={open}
         onSetup={() => open(SETUP)}
         night={night}

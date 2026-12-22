@@ -46,8 +46,8 @@ export function hrefFor(app: string | null, beside: string | null = null): strin
 export interface Navigation extends Place {
   /** Show an app, or the list of apps for null, with another one beside it if given. */
   open: (app: string | null, beside?: string | null) => void
-  /** Show an app without adding a step for the Back button. */
-  replace: (app: string) => void
+  /** Show one app or the list, without adding a step for the Back button. */
+  replace: (app: string | null) => void
 }
 
 export function useNavigation(): Navigation {
@@ -68,7 +68,7 @@ export function useNavigation(): Navigation {
     setPlace({ app, beside })
   }, [])
 
-  const replace = React.useCallback((app: string) => {
+  const replace = React.useCallback((app: string | null) => {
     window.history.replaceState(window.history.state, '', hrefFor(app))
     setPlace({ app, beside: null })
   }, [])

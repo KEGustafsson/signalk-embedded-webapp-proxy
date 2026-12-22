@@ -812,7 +812,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(mockRouter.get).toHaveBeenCalledWith('/apps', expect.any(Function))
     })
 
-    it('/status reports each app that is set up, and nothing once stopped', async () => {
+    it('/status reports each app that is set up, and says so once stopped', async () => {
       mockCreateProxyMiddleware.mockReturnValue(jest.fn() as unknown as MockProxyMiddleware)
       const { createServer } = jest.requireActual<typeof import('http')>('http')
       // Strict about the slash at the end, like the address the panel opens.
@@ -836,7 +836,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           { index: 0, id: expect.any(String) as string, online: true },
         ])
         void plugin.stop()
-        await expect(readStatus()).resolves.toEqual([])
+        const res = mockErrorResponse()
+        registeredGetHandlers.get('/status')!({} as Request, res)
+        expect(errorBody(res)).toMatchObject({ reason: 'not-started' })
       } finally {
         upstream.close()
       }

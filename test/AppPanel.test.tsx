@@ -218,21 +218,57 @@ describe('when the settings are changed on another device', () => {
     expect(screen.getByRole('heading', { name: 'Add your first app' })).toBeInTheDocument()
   })
 
-  it('replaces an open app that has traded places with another one', async () => {
+  it('closes an open app that has traded places with another one, and says so', async () => {
     await renderPanel(numbered(['Grafana', 'Portainer']))
     fireEvent.click(tile('Portainer'))
     fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
     fireEvent.click(tile('Grafana'))
     await wait(0)
-    const [grafana, portainer] = [screen.getByTitle('Grafana'), screen.getByTitle('Portainer')]
 
+    // The open address leads to Portainer now. It must not load by itself.
     serve(numbered(['Portainer', 'Grafana']))
     await wait(60_000)
-    // The address still leads to the first entry, which is Portainer now.
-    expect(grafana).not.toBeInTheDocument()
-    expect(portainer).not.toBeInTheDocument()
-    expect(screen.getByTitle('Portainer')).toHaveAttribute('src', `${PLUGIN}/proxy/0/`)
-    expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
+    expect(document.querySelector('iframe')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Grafana was closed')
+    expect(window.location.hash).toBe(START)
+
+    fireEvent.click(tile('Grafana'))
+    expect(screen.getByTitle('Grafana')).toHaveAttribute('src', `${PLUGIN}/proxy/1/`)
+    await wait(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('does not count a removed app among the running ones', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    switchTo('Portainer')
+    switchTo('Node-RED')
+    await wait(0)
+    const [grafana, , nodeRed, freeboard] = APPS
+    serve([grafana!, nodeRed!, freeboard!])
+    await wait(60_000)
+    switchTo('Freeboard')
+    // Three apps are running: Portainer has made room.
+    for (const name of ['Grafana', 'Node-RED', 'Freeboard']) {
+      expect(screen.getByTitle(name)).toBeInTheDocument()
+    }
+  })
+
+  it('ignores an older list that arrives late', async () => {
+    let answerLate: (apps: AppInfo[]) => void = () => undefined
+    await renderPanel(numbered(['Grafana', 'Portainer']))
+    appsAnswer = () =>
+      new Promise((resolve) => {
+        answerLate = (apps) => void json(apps).then(resolve)
+      })
+    await wait(15_000)
+    serve(numbered(['InfluxDB', 'Portainer']))
+    await wait(15_000)
+    expect(tile('InfluxDB')).toBeInTheDocument()
+    answerLate(numbered(['Grafana', 'Portainer']))
+    await wait(0)
+    expect(tile('InfluxDB')).toBeInTheDocument()
   })
 
   it('keeps everything open while the plugin restarts', async () => {
@@ -616,6 +652,17 @@ describe('with room for two apps', () => {
     expect(window.location.hash).toBe(`${START}?app=2&with=portainer`)
     switchTo('Portainer')
     expect(window.location.hash).toBe(`${START}?app=portainer&with=2`)
+  })
+
+  it('closes the second app when it is changed on another device', async () => {
+    showBeside('Portainer')
+    await settle()
+    serve(APPS.map((app) => (app.name === 'Portainer' ? { ...app, id: 'other' } : app)))
+    fireEvent(document, new Event('visibilitychange'))
+    await settle()
+    expect(screen.queryByTitle('Portainer')).not.toBeInTheDocument()
+    expect(screen.getByTitle('Grafana')).toBeVisible()
+    expect(window.location.hash).toBe(`${START}?app=grafana`)
   })
 
   it('divides the room with the arrow keys or by dragging, and remembers it', () => {

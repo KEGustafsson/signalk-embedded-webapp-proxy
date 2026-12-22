@@ -15,6 +15,8 @@ interface HomeProps {
   apps: AppInfo[]
   /** By statusKey. Apps that have not been checked yet are missing. */
   status: Map<string, AppStatus>
+  /** Name of an app that was closed because its settings were changed. */
+  closed: string | null
   onOpen: (key: string) => void
   onSetup: () => void
   night: boolean
@@ -27,6 +29,7 @@ interface HomeProps {
 export const Home: React.FC<HomeProps> = ({
   apps,
   status,
+  closed,
   onOpen,
   onSetup,
   night,
@@ -52,6 +55,11 @@ export const Home: React.FC<HomeProps> = ({
           Add or change apps
         </button>
       </div>
+      {closed !== null && (
+        <p className="ewp-message" role="status">
+          {closed} was closed because its settings were changed. You can open it again from here.
+        </p>
+      )}
       <ul className="ewp-tiles">
         {apps.map((app) => (
           <li key={appKey(app)}>
