@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Two apps can be shown side by side, or above each other on an upright
+  screen, with a divider that can be dragged.
+- Night colours, switched on by Signal K's `environment.mode` or by hand.
 - Apps can be added, changed, put in order and removed in the panel. The same
   screen replaces the technical form on the plugin settings page. Existing
   settings are kept.

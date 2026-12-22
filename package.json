@@ -8,8 +8,9 @@
     "appIcon": "./icons/icon-72x72.png",
     "displayName": "Embedded Webapp Proxy",
     "screenshots": [
-      "./doc/webui.jpg",
-      "./doc/config.jpg"
+      "./doc/apps.jpg",
+      "./doc/side-by-side.jpg",
+      "./doc/add-app.jpg"
     ]
   },
   "keywords": [
