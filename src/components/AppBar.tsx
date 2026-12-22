@@ -6,6 +6,12 @@ import { AppLink } from './AppLink'
 interface AppBarProps {
   apps: AppInfo[]
   current: AppInfo
+  /** The second app on screen, or null. */
+  beside: AppInfo | null
+  /** Set when the screen has room for two apps. */
+  onToggleBeside: (() => void) | undefined
+  night: boolean
+  onToggleNight: () => void
   fullScreen: boolean
   opensFirst: boolean
   onHome: () => void
@@ -18,7 +24,7 @@ interface AppBarProps {
 
 /** Always on screen, except in full screen mode: switches between apps. */
 export const AppBar: React.FC<AppBarProps> = (props) => {
-  const { apps, current, fullScreen } = props
+  const { apps, current, beside, fullScreen, onToggleBeside } = props
   const currentTab = React.useRef<HTMLSpanElement>(null)
 
   React.useEffect(() => {
@@ -40,7 +46,7 @@ export const AppBar: React.FC<AppBarProps> = (props) => {
               className="ewp-tab"
               app={app}
               onOpen={props.onOpen}
-              aria-current={app === current ? 'page' : undefined}
+              aria-current={app === current || app === beside ? 'page' : undefined}
             >
               <AppBadge name={app.name} icon={app.icon} />
               {app.name}
@@ -48,6 +54,19 @@ export const AppBar: React.FC<AppBarProps> = (props) => {
           </span>
         ))}
       </nav>
+      {onToggleBeside && (
+        <button
+          type="button"
+          className="ewp-button"
+          onClick={onToggleBeside}
+          aria-pressed={beside !== null}
+          aria-label="Side by side"
+          title={beside ? 'Show one app' : 'Show two apps side by side'}
+        >
+          <Icon name="beside" />
+          <span className="ewp-wide">Side by side</span>
+        </button>
+      )}
       <button
         type="button"
         className="ewp-button"
@@ -69,6 +88,8 @@ const AppMenu: React.FC<AppBarProps> = ({
   onReload,
   onToggleOpensFirst,
   onSetup,
+  night,
+  onToggleNight,
 }) => {
   const [open, setOpen] = React.useState(false)
   const anchor = React.useRef<HTMLDivElement>(null)
@@ -149,6 +170,16 @@ const AppMenu: React.FC<AppBarProps> = ({
           >
             Show this app first
             {opensFirst && <Icon name="check" />}
+          </button>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={night}
+            className="ewp-item"
+            onClick={choose(onToggleNight)}
+          >
+            Night colours
+            {night && <Icon name="check" />}
           </button>
           <button type="button" role="menuitem" className="ewp-item" onClick={choose(onSetup)}>
             Add or change apps

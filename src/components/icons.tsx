@@ -10,6 +10,8 @@ const PATHS = {
   back: 'M15 5l-7 7 7 7',
   up: 'M6 15l6-6 6 6',
   plus: 'M12 5v14M5 12h14',
+  beside: 'M4 5h16v14H4zM12 5v14',
+  night: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z',
   check: 'M5 12.5l4.5 4.5L19 7.5',
 } as const
 
@@ -31,23 +33,18 @@ function hueOf(name: string): number {
   return hash
 }
 
-/** An app's icon, or its first letter on its own colour if it has none. */
+/** An app's icon. Its first letter, on its own colour, stands in until there is one. */
 export const AppBadge: React.FC<{ name: string; icon?: string | undefined }> = ({ name, icon }) => {
-  const [failed, setFailed] = React.useState<string>()
-  if (icon && icon !== failed) {
-    return (
-      <span className="ewp-badge" aria-hidden="true">
-        <img src={icon} alt="" loading="lazy" onError={() => setFailed(icon)} />
-      </span>
-    )
-  }
+  const [loaded, setLoaded] = React.useState<string>()
+  const hasIcon = icon !== undefined && icon === loaded
   return (
     <span
       className="ewp-badge"
-      style={{ backgroundColor: `hsl(${String(hueOf(name))}, 55%, 36%)` }}
+      style={hasIcon ? undefined : { backgroundColor: `hsl(${String(hueOf(name))}, 55%, 36%)` }}
       aria-hidden="true"
     >
-      {Array.from(name.trim())[0]?.toUpperCase() ?? '?'}
+      {!hasIcon && (Array.from(name.trim())[0]?.toUpperCase() ?? '?')}
+      {icon && <img src={icon} alt="" hidden={!hasIcon} onLoad={() => setLoaded(icon)} />}
     </span>
   )
 }

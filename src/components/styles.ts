@@ -77,6 +77,7 @@ background:var(--ewp-surface);border:1px solid var(--ewp-line);color:inherit;tex
 .ewp-note p{margin:0 0 20px;color:var(--ewp-muted)}
 .ewp-note .ewp-button{display:inline-flex}
 
+.ewp-badge img[hidden]{display:none}
 .ewp-badge img{width:100%;height:100%;object-fit:contain;border-radius:inherit}
 
 .ewp-setup{flex:1;overflow:auto;padding:24px}
@@ -108,6 +109,28 @@ background:var(--ewp-surface);border:1px solid #8795a4;border-radius:8px}
 .ewp-message p{margin:0 0 6px;color:inherit}
 .ewp-message ul{margin:0;padding-left:20px}
 .ewp-undo{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 6px 6px 16px}
+
+.ewp-button[aria-pressed=true]{background:var(--ewp-accent-soft);color:var(--ewp-accent)}
+.ewp-divider{position:absolute;top:0;bottom:0;width:20px;margin-left:-10px;z-index:1;cursor:col-resize;touch-action:none}
+.ewp-divider::before{content:"";position:absolute;top:0;bottom:0;left:7px;width:6px;background:var(--ewp-line)}
+.ewp-divider::after{content:"";position:absolute;top:50%;left:7px;width:6px;height:44px;margin-top:-22px;
+border-radius:3px;background:var(--ewp-muted)}
+.ewp-divider[aria-orientation=horizontal]{right:0;bottom:auto;left:0;width:auto;height:20px;margin:-10px 0 0;cursor:row-resize}
+.ewp-divider[aria-orientation=horizontal]::before{top:7px;right:0;bottom:auto;left:0;width:auto;height:6px}
+.ewp-divider[aria-orientation=horizontal]::after{top:7px;left:50%;width:44px;height:6px;margin:0 0 0 -22px}
+.ewp-divider:focus-visible{outline:3px solid var(--ewp-focus);outline-offset:-3px}
+.ewp-dragging iframe{pointer-events:none}
+.ewp-choose{overflow:auto;padding:24px;background:var(--ewp-page)}
+.ewp-choose h2{margin:0 0 12px;font-size:18px;font-weight:700;color:inherit}
+.ewp-choose .ewp-rows{overflow:hidden}
+.ewp-choose .ewp-item{min-height:56px;border-radius:0}
+.ewp-choose li+li{border-top:1px solid var(--ewp-line)}
+
+.ewp-night{--ewp-page:#0d1319;--ewp-surface:#161e27;--ewp-text:#c3ced9;--ewp-muted:#8b9aa9;--ewp-line:#2b3743;
+--ewp-accent:#7fb2ff;--ewp-accent-soft:#1d2d42;--ewp-ok:#4fae7d;--ewp-off:#e0895a;--ewp-focus:#5b9dff;color-scheme:dark}
+.ewp-night .ewp-primary,.ewp-night .ewp-primary:hover{color:#0b1a2b}
+.ewp-night .ewp-badge{filter:brightness(.8)}
+.ewp-night .ewp-message.ewp-problem{background:#33211a;color:#f0b995}
 
 @media (max-width:1000px){.ewp-wide{display:none}}
 @media (max-width:600px){.ewp-home,.ewp-setup{padding:16px}}

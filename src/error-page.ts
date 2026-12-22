@@ -76,7 +76,6 @@ function escapeHtml(text: string): string {
 }
 
 const PAGE_STYLE = `
-:root{color-scheme:light dark}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;
 font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f4f7fb;color:#1b2733}
@@ -92,8 +91,8 @@ button:focus-visible{outline:3px solid #7fb2ff;outline-offset:2px}
 details{margin-top:24px;color:#51606f;font-size:14px}
 summary{cursor:pointer;min-height:24px}
 code{display:block;margin-top:8px;overflow-wrap:anywhere}
-@media (prefers-color-scheme:dark){body{background:#11181f;color:#e6edf3}
-button{background:#7fb2ff;color:#0b1a2b}#state,details{color:#9fb0c0}}
+body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
+.night button{background:#7fb2ff;color:#0b1a2b}.night #state,.night details{color:#8b9aa9}
 `
 
 // Reloads the page once this plugin no longer answers with an error, so
@@ -101,6 +100,11 @@ button{background:#7fb2ff;color:#0b1a2b}#state,details{color:#9fb0c0}}
 const PAGE_SCRIPT = `
 (function(){
 var button=document.getElementById('retry'),state=document.getElementById('state'),busy=false;
+// Same colours as the panel around it, or as the device when opened on its own.
+function night(){
+try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catch(e){}
+return matchMedia('(prefers-color-scheme:dark)').matches}
+document.body.classList.toggle('night',night());
 function check(byHand){
 if(busy)return;busy=true;
 if(byHand)state.textContent='Checking\\u2026';

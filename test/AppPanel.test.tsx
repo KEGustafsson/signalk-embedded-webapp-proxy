@@ -15,6 +15,7 @@ const APPS: AppInfo[] = [
 ]
 
 let status: AppStatus[]
+let mode: string | null
 let appsAnswer: () => Promise<unknown>
 
 const json = (body: unknown): Promise<unknown> =>
@@ -55,12 +56,15 @@ async function goBack(): Promise<void> {
 
 beforeEach(() => {
   status = []
+  mode = null
   serve(APPS)
   window.history.replaceState(null, '', `/admin/${START}`)
   window.localStorage.clear()
-  global.fetch = jest.fn((url: string) =>
-    url === `${PLUGIN}/apps` ? appsAnswer() : json(status),
-  ) as unknown as typeof fetch
+  global.fetch = jest.fn((url: string) => {
+    if (url === `${PLUGIN}/apps`) return appsAnswer()
+    if (!url.endsWith('/environment/mode/value')) return json(status)
+    return mode ? json(mode) : Promise.resolve({ ok: false, status: 404 })
+  }) as unknown as typeof fetch
 })
 
 afterEach(async () => {
@@ -439,6 +443,137 @@ describe('full screen', () => {
       Reflect.deleteProperty(document, 'fullscreenElement')
     }
   })
+})
+
+describe('with room for two apps', () => {
+  let queries: Record<string, boolean>
+  let listeners: (() => void)[]
+
+  beforeEach(async () => {
+    queries = { '(min-width: 700px)': true, '(orientation: portrait)': false }
+    listeners = []
+    window.matchMedia = ((query: string) => ({
+      get matches() {
+        return queries[query]
+      },
+      addEventListener: (_event: string, listener: () => void) => void listeners.push(listener),
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+  })
+  afterEach(() => void Reflect.deleteProperty(window, 'matchMedia'))
+
+  const frame = (name: string): HTMLElement => screen.getByTitle(name).parentElement!
+  const toggle = (): void =>
+    void fireEvent.click(screen.getByRole('button', { name: 'Side by side' }))
+  const showBeside = (name: string): void => {
+    toggle()
+    fireEvent.click(screen.getByRole('button', { name }))
+  }
+
+  it('shows another app beside the open one, and only one again', () => {
+    showBeside('Portainer')
+    expect(screen.getByTitle('Grafana')).toBeVisible()
+    expect(screen.getByTitle('Portainer')).toBeVisible()
+    expect(window.location.hash).toBe(`${START}?app=grafana&with=portainer`)
+    toggle()
+    expect(screen.getByTitle('Portainer')).not.toBeVisible()
+    expect(window.location.hash).toBe(`${START}?app=grafana`)
+  })
+
+  it('can be called off before an app is chosen', () => {
+    toggle()
+    expect(screen.getByRole('heading', { name: 'Show beside Grafana' })).toBeInTheDocument()
+    toggle()
+    expect(screen.queryByRole('heading', { name: /Show beside/ })).not.toBeInTheDocument()
+  })
+
+  it('replaces the first app, or lets the two trade places', () => {
+    showBeside('Portainer')
+    switchTo('Node-RED')
+    expect(window.location.hash).toBe(`${START}?app=2&with=portainer`)
+    switchTo('Portainer')
+    expect(window.location.hash).toBe(`${START}?app=portainer&with=2`)
+  })
+
+  it('divides the room with the arrow keys or by dragging, and remembers it', () => {
+    showBeside('Portainer')
+    const divider = screen.getByRole('separator')
+    expect(frame('Grafana')).toHaveStyle({ right: '50%' })
+    fireEvent.keyDown(divider, { key: 'ArrowRight' })
+    fireEvent.keyDown(divider, { key: 'Tab' })
+    expect(divider).toHaveAttribute('aria-valuenow', '55')
+
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ left: 100, top: 0, width: 1000, height: 500 } as DOMRect)
+    const drag = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', clientX: number): void =>
+      void fireEvent(
+        divider,
+        new MouseEvent(type.toLowerCase(), { bubbles: true, clientX, clientY: 0 }),
+      )
+    drag('pointerMove', 400)
+    expect(divider).toHaveAttribute('aria-valuenow', '55')
+    drag('pointerDown', 650)
+    drag('pointerMove', 400)
+    expect(divider).toHaveAttribute('aria-valuenow', '30')
+    drag('pointerMove', 0)
+    expect(divider).toHaveAttribute('aria-valuenow', '20')
+    drag('pointerUp', 0)
+    drag('pointerMove', 900)
+    expect(divider).toHaveAttribute('aria-valuenow', '20')
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.share')).toBe('20')
+  })
+
+  it('puts the apps above each other on an upright screen, and shows one on a small one', () => {
+    showBeside('Portainer')
+    queries['(orientation: portrait)'] = true
+    act(() => listeners.forEach((listener) => listener()))
+    expect(frame('Grafana')).toHaveStyle({ bottom: '50%' })
+    expect(screen.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal')
+
+    queries['(min-width: 700px)'] = false
+    act(() => listeners.forEach((listener) => listener()))
+    expect(screen.getByTitle('Portainer')).not.toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Side by side' })).not.toBeInTheDocument()
+  })
+})
+
+describe('night colours', () => {
+  const isNight = (): boolean => document.querySelector('.ewp')!.classList.contains('ewp-night')
+  const press = (): void =>
+    void fireEvent.click(screen.getByRole('button', { name: 'Night colours' }))
+
+  it('follow Signal K, unless the user chooses otherwise', async () => {
+    mode = 'night'
+    await renderPanel()
+    await waitFor(() => expect(isNight()).toBe(true))
+    press()
+    expect(isNight()).toBe(false)
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.night')).toBe('off')
+    press()
+    expect(isNight()).toBe(true)
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.night')).toBeNull()
+  })
+
+  it('can be turned on when Signal K does not know the time of day', async () => {
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.night', 'on')
+    await renderPanel()
+    expect(isNight()).toBe(true)
+    fireEvent.click(tile('Grafana'))
+    openMenu('Grafana')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Night colours' }))
+    expect(isNight()).toBe(false)
+  })
+})
+
+it('shows the letter of an app until its icon has loaded', async () => {
+  await renderPanel([{ index: 0, name: 'grafana', icon: '/icon.png' }, APPS[1]!])
+  const badge = tile('grafana').querySelector('.ewp-badge')!
+  expect(badge).toHaveTextContent('G')
+  fireEvent.load(badge.querySelector('img')!)
+  expect(badge).toHaveTextContent('')
 })
 
 describe('the height of the panel', () => {

@@ -1,21 +1,45 @@
 /** Preferences of this browser. Losing them is harmless, so failures are ignored. */
 
-const FIRST_APP = 'signalk-embedded-webapp-proxy.firstApp'
+const PREFIX = 'signalk-embedded-webapp-proxy.'
 
-/** The app to show when the panel opens, instead of the list of apps. */
-export function readFirstApp(): string | null {
+function read(name: string): string | null {
   try {
-    return window.localStorage.getItem(FIRST_APP)
+    return window.localStorage.getItem(PREFIX + name)
   } catch {
     return null // storage is blocked
   }
 }
 
-export function saveFirstApp(key: string | null): void {
+function write(name: string, value: string | null): void {
   try {
-    if (key === null) window.localStorage.removeItem(FIRST_APP)
-    else window.localStorage.setItem(FIRST_APP, key)
+    if (value === null) window.localStorage.removeItem(PREFIX + name)
+    else window.localStorage.setItem(PREFIX + name, value)
   } catch {
     // storage is blocked or full
   }
 }
+
+/** The app to show when the panel opens, instead of the list of apps. */
+export const readFirstApp = (): string | null => read('firstApp')
+export const saveFirstApp = (key: string | null): void => write('firstApp', key)
+
+/** Night colours always on or off, or null to follow Signal K. */
+export function readNight(): boolean | null {
+  const value = read('night')
+  return value === null ? null : value === 'on'
+}
+export const saveNight = (night: boolean | null): void =>
+  write('night', night === null ? null : night ? 'on' : 'off')
+
+export const MIN_SHARE = 20
+export const MAX_SHARE = 80
+
+export const clampShare = (share: number): number =>
+  Math.min(MAX_SHARE, Math.max(MIN_SHARE, Math.round(share)))
+
+/** How much room the first of two apps gets, in percent. */
+export function readShare(): number {
+  const share = Number(read('share') ?? NaN)
+  return Number.isFinite(share) ? clampShare(share) : 50
+}
+export const saveShare = (share: number): void => write('share', String(share))

@@ -80,3 +80,16 @@ export function useFullScreen(root: React.RefObject<HTMLElement | null>): FullSc
 
   return { active, toggle }
 }
+
+/** Whether a media query matches now, kept up to date. */
+export function useMedia(query: string): boolean {
+  const [matches, setMatches] = React.useState(() => window.matchMedia?.(query).matches ?? false)
+  React.useEffect(() => {
+    const list = window.matchMedia?.(query)
+    const update = (): void => setMatches(list.matches)
+    // Safari before version 14 has no addEventListener here. It keeps the first answer.
+    list?.addEventListener?.('change', update)
+    return () => list?.removeEventListener?.('change', update)
+  }, [query])
+  return matches
+}

@@ -16,12 +16,22 @@ interface HomeProps {
   status: Map<number, AppStatus>
   onOpen: (key: string) => void
   onSetup: () => void
+  night: boolean
+  onToggleNight: () => void
   /** Set while the panel fills the screen. */
   onExitFullScreen: (() => void) | undefined
 }
 
 /** The list of apps. */
-export const Home: React.FC<HomeProps> = ({ apps, status, onOpen, onSetup, onExitFullScreen }) => {
+export const Home: React.FC<HomeProps> = ({
+  apps,
+  status,
+  onOpen,
+  onSetup,
+  night,
+  onToggleNight,
+  onExitFullScreen,
+}) => {
   return (
     <div className="ewp-home">
       <div className="ewp-home-head">
@@ -32,6 +42,10 @@ export const Home: React.FC<HomeProps> = ({ apps, status, onOpen, onSetup, onExi
             Exit full screen
           </button>
         )}
+        <button type="button" className="ewp-button" aria-pressed={night} onClick={onToggleNight}>
+          <Icon name="night" />
+          Night colours
+        </button>
         <button type="button" className="ewp-button" onClick={onSetup}>
           <Icon name="settings" />
           Add or change apps

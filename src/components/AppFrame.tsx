@@ -3,15 +3,16 @@ import { appUrl, type AppInfo } from './api'
 
 interface AppFrameProps {
   app: AppInfo
-  visible: boolean
+  /** Where the app is on screen, or null while it only runs in the background. */
+  area: React.CSSProperties | null
   frameRef: React.Ref<HTMLIFrameElement>
 }
 
 /** One running app. It keeps running, and keeps its state, while it is not visible. */
-export const AppFrame: React.FC<AppFrameProps> = ({ app, visible, frameRef }) => {
+export const AppFrame: React.FC<AppFrameProps> = ({ app, area, frameRef }) => {
   const [loaded, setLoaded] = React.useState(false)
   return (
-    <div className="ewp-frame" hidden={!visible}>
+    <div className="ewp-frame" hidden={!area} style={area ?? undefined}>
       {/* Behind the frame: an app is often usable long before its last image has loaded. */}
       {!loaded && (
         <div className="ewp-opening" role="status">

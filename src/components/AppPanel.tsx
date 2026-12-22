@@ -11,10 +11,12 @@ import {
   type AppInfo,
 } from './api'
 import { Home } from './Home'
-import { Icon } from './icons'
-import { useFullScreen, usePanelHeight } from './layout'
-import { readApp, SETUP, useNavigation } from './navigation'
-import { readFirstApp, saveFirstApp } from './preferences'
+import { AppBadge, Icon } from './icons'
+import { Divider } from './Divider'
+import { useFullScreen, useMedia, usePanelHeight } from './layout'
+import { readPlace, SETUP, useNavigation } from './navigation'
+import { useNight } from './night'
+import { readFirstApp, readShare, saveFirstApp, saveShare } from './preferences'
 import { Setup } from './Setup'
 import { useStatus } from './status'
 import { STYLES } from './styles'
@@ -45,7 +47,13 @@ const AppPanel: React.FC = () => {
   const [running, setRunning] = React.useState<string[]>([])
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
-  const { current: currentKey, open, replace } = useNavigation()
+  const [choosing, setChoosing] = React.useState(false)
+  const [share, setShare] = React.useState(readShare)
+  const [dragging, setDragging] = React.useState(false)
+  const { app: currentKey, beside: besideKey, open, replace } = useNavigation()
+  const { night, toggleNight } = useNight()
+  const hasRoomForTwo = useMedia('(min-width: 700px)')
+  const stacked = useMedia('(orientation: portrait)')
   const fullScreen = useFullScreen(root)
   const height = usePanelHeight(root, fullScreen.active)
 
@@ -59,7 +67,7 @@ const AppPanel: React.FC = () => {
         setState('ready')
         if (list.length === 0) return
         const first = list.length === 1 ? list[0] : list.find((a) => appKey(a) === readFirstApp())
-        if (first && readApp() === null) replace(appKey(first))
+        if (first && readPlace().app === null) replace(appKey(first))
       },
       (error: unknown) => {
         if (controller.signal.aborted) return
@@ -70,17 +78,22 @@ const AppPanel: React.FC = () => {
   }, [attempt, replace])
 
   const current = apps.find((app) => appKey(app) === currentKey)
+  const beside =
+    (hasRoomForTwo && apps.find((app) => app !== current && appKey(app) === besideKey)) || null
   const runningKey = current && appKey(current)
+  const runningBeside = beside && appKey(beside)
   const settingUp = currentKey === SETUP
   const status = useStatus(apps.length > 0 && !current && !settingUp)
 
   React.useEffect(() => {
     if (runningKey === undefined) return
+    const shown = runningBeside ? [runningKey, runningBeside] : [runningKey]
     setRunning((keys) =>
-      [runningKey, ...keys.filter((key) => key !== runningKey)].slice(0, MAX_RUNNING_APPS),
+      [...shown, ...keys.filter((key) => !shown.includes(key))].slice(0, MAX_RUNNING_APPS),
     )
     setBarShown(false)
-  }, [runningKey])
+    setChoosing(false)
+  }, [runningKey, runningBeside])
 
   React.useEffect(() => {
     if (!barShown) return
@@ -105,6 +118,33 @@ const AppPanel: React.FC = () => {
     const next = firstApp === key ? null : key
     setFirstApp(next)
     saveFirstApp(next)
+  }
+
+  const isSplit = current !== undefined && (beside !== null || choosing)
+
+  /** The part of the stage for the first or the second of two apps. */
+  const area = (first: boolean): React.CSSProperties => {
+    if (!isSplit) return {}
+    const edge = `${String(first ? 100 - share : share)}%`
+    if (stacked) return first ? { bottom: edge } : { top: edge }
+    return first ? { right: edge } : { left: edge }
+  }
+
+  const areaOf = (app: AppInfo): React.CSSProperties | null => {
+    if (app === current) return area(true)
+    return app === beside ? area(false) : null
+  }
+
+  /** Switch the first app. If the second one is chosen, the two trade places. */
+  const switchTo = (key: string): void => {
+    if (current && key === runningBeside) open(key, appKey(current))
+    else open(key, runningBeside)
+    setBarShown(false)
+  }
+
+  const changeShare = (next: number): void => {
+    setShare(next)
+    saveShare(next)
   }
 
   const save = async (entries: AppEntry[]): Promise<void> => {
@@ -166,12 +206,19 @@ const AppPanel: React.FC = () => {
         status={status}
         onOpen={open}
         onSetup={() => open(SETUP)}
+        night={night}
+        onToggleNight={toggleNight}
         onExitFullScreen={fullScreen.active ? fullScreen.toggle : undefined}
       />
     )
   }
 
-  const className = ['ewp', fullScreen.active && 'ewp-full', current && 'ewp-in-app']
+  const className = [
+    'ewp',
+    night && 'ewp-night',
+    fullScreen.active && 'ewp-full',
+    current && 'ewp-in-app',
+  ]
     .filter(Boolean)
     .join(' ')
 
@@ -182,13 +229,21 @@ const AppPanel: React.FC = () => {
         <AppBar
           apps={apps}
           current={current}
+          beside={beside}
+          onToggleBeside={
+            hasRoomForTwo && apps.length > 1
+              ? () => {
+                  if (beside) open(appKey(current))
+                  else setChoosing(!choosing)
+                }
+              : undefined
+          }
+          night={night}
+          onToggleNight={toggleNight}
           fullScreen={fullScreen.active}
           opensFirst={firstApp === appKey(current)}
           onHome={() => open(null)}
-          onOpen={(key) => {
-            open(key)
-            setBarShown(false)
-          }}
+          onOpen={switchTo}
           onReload={() => reload(appKey(current))}
           onSetup={() => open(SETUP)}
           onToggleFullScreen={fullScreen.toggle}
@@ -208,16 +263,16 @@ const AppPanel: React.FC = () => {
       )}
       {content}
       {/* Stays mounted behind the list of apps, so running apps keep their state. */}
-      <div className="ewp-stage" hidden={!current}>
+      <div className={dragging ? 'ewp-stage ewp-dragging' : 'ewp-stage'} hidden={!current}>
         {apps
-          .filter((app) => appKey(app) === runningKey || running.includes(appKey(app)))
+          .filter((app) => areaOf(app) !== null || running.includes(appKey(app)))
           .map((app) => {
             const key = appKey(app)
             return (
               <AppFrame
                 key={key}
                 app={app}
-                visible={app === current}
+                area={areaOf(app)}
                 frameRef={(frame) => {
                   if (frame) frames.current.set(key, frame)
                   else frames.current.delete(key)
@@ -225,6 +280,35 @@ const AppPanel: React.FC = () => {
               />
             )
           })}
+        {current && choosing && !beside && (
+          <div className="ewp-frame ewp-choose" style={area(false)}>
+            <h2>Show beside {current.name}</h2>
+            <ul className="ewp-rows">
+              {apps
+                .filter((app) => app !== current)
+                .map((app) => (
+                  <li key={appKey(app)}>
+                    <button
+                      type="button"
+                      className="ewp-item"
+                      onClick={() => open(appKey(current), appKey(app))}
+                    >
+                      <AppBadge name={app.name} icon={app.icon} />
+                      {app.name}
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+        {isSplit && (
+          <Divider
+            share={share}
+            stacked={stacked}
+            onChange={changeShare}
+            onDragging={setDragging}
+          />
+        )}
       </div>
     </div>
   )
