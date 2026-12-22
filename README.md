@@ -131,12 +131,12 @@ GET /plugins/signalk-embedded-webapp-proxy/status
 
 ```json
 [
-  { "index": 0, "online": true },
-  { "index": 1, "online": false, "reason": "refused" }
+  { "index": 0, "id": "3f1c0a9be2d4", "online": true },
+  { "index": 1, "id": "b07d5521c8ee", "online": false, "reason": "refused" }
 ]
 ```
 
-`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`.
+`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`. `id` is also part of the list of apps. It stays the same as long as the app leads to the same address.
 
 ## Application-specific setup notes
 
@@ -241,7 +241,7 @@ This plugin serves an app at a sub-path it doesn't natively know about (`/plugin
 
 ### An app shows "is not available right now"
 
-The page names the cause and what to do about it. The address and the exact error are under **Technical details**. In general:
+The page names the cause and what to do about it. The exact error is in the server log. In general:
 
 - Ensure the target application is running and reachable from the SignalK host
 - Verify the application URL in the plugin settings

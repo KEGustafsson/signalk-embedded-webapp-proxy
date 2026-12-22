@@ -12,8 +12,8 @@ const StatusLine: React.FC<{ status: AppStatus | undefined }> = ({ status }) => 
 
 interface HomeProps {
   apps: AppInfo[]
-  /** By index of the app. Apps that have not been checked yet are missing. */
-  status: Map<number, AppStatus>
+  /** By id of the app. Apps that have not been checked yet are missing. */
+  status: Map<string, AppStatus>
   onOpen: (key: string) => void
   /** Set while the panel fills the screen. */
   onExitFullScreen: (() => void) | undefined
@@ -43,7 +43,7 @@ export const Home: React.FC<HomeProps> = ({ apps, status, onOpen, onExitFullScre
               <AppBadge name={app.name} />
               <span className="ewp-tile-text">
                 <span className="ewp-tile-name">{app.name}</span>
-                <StatusLine status={status.get(app.index)} />
+                <StatusLine status={status.get(app.id)} />
               </span>
             </AppLink>
           </li>

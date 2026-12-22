@@ -77,21 +77,23 @@ export function probe(target: ProbeTarget, timeoutMs = PROBE_TIMEOUT_MS): Promis
   }).catch((err: unknown) => ({ online: false, reason: classifyError(err) }))
 }
 
-export type AppStatus = { index: number } & ProbeResult
+export type StatusTarget = ProbeTarget & { id: string }
+
+export type AppStatus = { index: number; id: string } & ProbeResult
 
 /**
  * Report which apps are reachable. Null targets are configuration entries that
  * failed validation; they are left out, and the others keep their index.
  */
 export function createStatusChecker(
-  targets: (ProbeTarget | null)[],
+  targets: (StatusTarget | null)[],
   probeApp: (target: ProbeTarget) => Promise<ProbeResult> = probe,
 ): () => Promise<AppStatus[]> {
   let latest: { at: number; result: Promise<AppStatus[]> } | null = null
   return () => {
     if (!latest || Date.now() - latest.at > STATUS_CACHE_MS) {
       const checks = targets.flatMap((target, index) =>
-        target ? [probeApp(target).then((result) => ({ index, ...result }))] : [],
+        target ? [probeApp(target).then((result) => ({ index, id: target.id, ...result }))] : [],
       )
       latest = { at: Date.now(), result: Promise.all(checks) }
     }

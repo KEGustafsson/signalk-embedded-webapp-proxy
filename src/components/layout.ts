@@ -50,15 +50,25 @@ export interface FullScreen {
  */
 export function useFullScreen(root: React.RefObject<HTMLElement | null>): FullScreen {
   const [active, setActive] = React.useState(false)
+  // The browser may grant full screen only after the user has already left it.
+  const wanted = React.useRef(false)
+
+  const change = React.useCallback((next: boolean) => {
+    wanted.current = next
+    setActive(next)
+    if (!next && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined)
+    }
+  }, [])
 
   React.useEffect(() => {
     if (!active) return
     const onChange = (): void => {
       // Left with the browser's own control, such as the Escape key.
-      if (!document.fullscreenElement) setActive(false)
+      if (!document.fullscreenElement) change(false)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setActive(false)
+      if (event.key === 'Escape') change(false)
     }
     document.addEventListener('fullscreenchange', onChange)
     window.addEventListener('keydown', onKeyDown)
@@ -66,17 +76,18 @@ export function useFullScreen(root: React.RefObject<HTMLElement | null>): FullSc
       document.removeEventListener('fullscreenchange', onChange)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [active])
+  }, [active, change])
 
   const toggle = React.useCallback(() => {
-    if (active) {
-      setActive(false)
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
-      return
-    }
-    setActive(true)
-    void root.current?.requestFullscreen?.().catch(() => undefined)
-  }, [active, root])
+    change(!active)
+    if (active) return
+    root.current?.requestFullscreen?.().then(
+      () => {
+        if (!wanted.current) change(false)
+      },
+      () => undefined, // Not allowed. The panel still covers the whole page.
+    )
+  }, [active, change, root])
 
   return { active, toggle }
 }

@@ -1,7 +1,14 @@
 import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
-import { appKey, fetchApps, NotAllowedError, SETTINGS_HREF, type AppInfo } from './api'
+import {
+  appKey,
+  fetchApps,
+  NotAllowedError,
+  SETTINGS_HREF,
+  type AppInfo,
+  type AppStatus,
+} from './api'
 import { Home } from './Home'
 import { Icon } from './icons'
 import { useFullScreen, usePanelHeight } from './layout'
@@ -26,6 +33,11 @@ const Note: React.FC<{ title: string; children: React.ReactNode; alert?: boolean
     {children}
   </div>
 )
+
+function sameIds(apps: AppInfo[], status: Map<string, AppStatus>): boolean {
+  const ids = new Set(apps.map((app) => app.id))
+  return ids.size === status.size && Array.from(ids).every((id) => status.has(id))
+}
 
 const AppPanel: React.FC = () => {
   const root = React.useRef<HTMLDivElement>(null)
@@ -62,6 +74,16 @@ const AppPanel: React.FC = () => {
   const current = apps.find((app) => appKey(app) === currentKey)
   const runningKey = current && appKey(current)
   const status = useStatus(apps.length > 0 && !current)
+
+  React.useEffect(() => {
+    // The settings were changed elsewhere, so the list on screen is outdated.
+    const outdated = status.size > 0 && !sameIds(apps, status)
+    if (!outdated) return
+    const controller = new AbortController()
+    fetchApps(controller.signal).then(setApps, () => undefined)
+    return () => controller.abort()
+    // Only a new status can tell. Checking after each new list could go on forever.
+  }, [status])
 
   React.useEffect(() => {
     if (runningKey === undefined) return
@@ -195,7 +217,8 @@ const AppPanel: React.FC = () => {
             const key = appKey(app)
             return (
               <AppFrame
-                key={key}
+                // Another app at the same address starts afresh.
+                key={`${key} ${app.id}`}
                 app={app}
                 visible={app === current}
                 frameRef={(frame) => {
