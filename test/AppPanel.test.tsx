@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import AppPanel from '../src/components/AppPanel'
 import type { AppInfo, AppStatus } from '../src/components/api'
@@ -239,6 +239,17 @@ describe('when the settings are changed on another device', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
+  it('explains why the only app has gone, and leaves a way out of full screen', async () => {
+    await renderPanel(numbered(['Grafana']))
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+    serve([])
+    await wait(60_000)
+    expect(screen.getByRole('heading', { name: 'Add your first app' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Grafana was closed')
+    fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
+    expect(screen.queryByRole('button', { name: 'Exit full screen' })).not.toBeInTheDocument()
+  })
+
   it('does not count a removed app among the running ones', async () => {
     await renderPanel()
     fireEvent.click(tile('Grafana'))
@@ -309,6 +320,16 @@ describe('what is shown first', () => {
     window.location.hash = `${START}?app=portainer`
     await renderPanel()
     expect(screen.getByTitle('Portainer')).toBeInTheDocument()
+  })
+
+  it('opens a bookmarked position only if the same app is still there', async () => {
+    window.location.hash = `${START}?app=_2-id2`
+    await renderPanel()
+    expect(screen.getByTitle('Node-RED')).toBeInTheDocument()
+    cleanup()
+
+    await renderPanel([APPS[2]!, APPS[0]!, APPS[1]!].map((app, index) => ({ ...app, index })))
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
   })
 
   it('shows the list when the address names an app that no longer exists', async () => {
@@ -649,9 +670,9 @@ describe('with room for two apps', () => {
   it('replaces the first app, or lets the two trade places', () => {
     showBeside('Portainer')
     switchTo('Node-RED')
-    expect(window.location.hash).toBe(`${START}?app=2&with=portainer`)
+    expect(window.location.hash).toBe(`${START}?app=_2-id2&with=portainer`)
     switchTo('Portainer')
-    expect(window.location.hash).toBe(`${START}?app=portainer&with=2`)
+    expect(window.location.hash).toBe(`${START}?app=portainer&with=_2-id2`)
   })
 
   it('closes the second app when it is changed on another device', async () => {

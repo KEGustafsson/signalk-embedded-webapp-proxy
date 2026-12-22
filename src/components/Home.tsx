@@ -11,6 +11,13 @@ const StatusLine: React.FC<{ status: AppStatus | undefined }> = ({ status }) => 
   return <span className="ewp-tile-status ewp-offline">{FAILURE_TEXT[status.reason].short}</span>
 }
 
+/** Explains why the app that was open is gone. */
+export const ClosedMessage: React.FC<{ name: string }> = ({ name }) => (
+  <p className="ewp-message" role="status">
+    {name} was closed because it was changed or removed in the settings.
+  </p>
+)
+
 interface HomeProps {
   apps: AppInfo[]
   /** By statusKey. Apps that have not been checked yet are missing. */
@@ -55,11 +62,7 @@ export const Home: React.FC<HomeProps> = ({
           Add or change apps
         </button>
       </div>
-      {closed !== null && (
-        <p className="ewp-message" role="status">
-          {closed} was closed because its settings were changed. You can open it again from here.
-        </p>
-      )}
+      {closed !== null && <ClosedMessage name={closed} />}
       <ul className="ewp-tiles">
         {apps.map((app) => (
           <li key={appKey(app)}>

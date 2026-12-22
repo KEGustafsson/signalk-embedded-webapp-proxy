@@ -9,7 +9,7 @@ import React from 'react'
 const APP = 'app'
 const BESIDE = 'with'
 
-/** Shown in place of an app. No app can have this key: they start with a letter or digit. */
+/** Shown in place of an app. No app can have this key (see appKey). */
 export const SETUP = '_setup'
 
 export interface Place {
