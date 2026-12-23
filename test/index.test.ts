@@ -57,17 +57,29 @@ function oneApp(overrides: Record<string, unknown> = {}): object {
   return { apps: [{ name: 'Test App', url: 'http://localhost:9000', ...overrides }] }
 }
 
+interface Place {
+  host?: string
+  place?: string
+  route?: string
+}
+const rootOf = ({ place = 'grafana', route = 'proxy' }: Place): string =>
+  `/plugins/signalk-embedded-webapp-proxy/${route}/${place}`
+const hashOf = (at: Place): string =>
+  createHash('sha256')
+    .update(`${at.host ?? ''}${rootOf(at)}`)
+    .digest('hex')
+
 /** What an error page asks about its app, for a request to the route of that. */
 const checkOf = (
   app: string,
-  { again = false, host = '', place = 'grafana', route = 'proxy' } = {},
+  { again = false, ...at }: Place & { again?: boolean } = {},
 ): { url: string; originalUrl: string } => {
-  const root = `/plugins/signalk-embedded-webapp-proxy/${route}/${place}`
-  const key = createHash('sha256').update(`${host}${root}`).digest('hex').slice(0, 12)
+  const key = hashOf(at).slice(0, 12)
   const url = `/__ewp-check__?at=${key}&app=${app}${again ? '&again' : ''}&time=1`
-  return { url, originalUrl: root + url }
+  return { url, originalUrl: rootOf(at) + url }
 }
-const READY: unknown = expect.stringMatching(/^\{"ready":true,"proof":"[0-9a-f]{12}"\}$/)
+/** The answer when the app is there. The proof is for this place only, and is in the page, too. */
+const readyOf = (at: Place = {}): string => `{"ready":true,"proof":"${hashOf(at).slice(12, 24)}"}`
 
 /** The list of apps without the generated ids, which most tests are not about. */
 function listedApps(res: Response): unknown {
@@ -1176,20 +1188,20 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       it.each([200, 302, 404, 500])('says when the app answers (%s)', async (code) => {
         status = code
-        expect((await check(readId())).end).toHaveBeenCalledWith(READY)
+        expect((await check(readId())).end).toHaveBeenCalledWith(readyOf())
         // Also to a page that does not know the app.
-        expect((await check('')).end).toHaveBeenCalledWith(READY)
+        expect((await check('')).end).toHaveBeenCalledWith(readyOf())
       })
 
       it('says why the app cannot be reached', async () => {
-        const proof: unknown = expect.stringMatching(/^[0-9a-f]{12}$/)
+        const proof = hashOf({}).slice(12, 24)
         await new Promise((resolve) => server.close(resolve))
         expect(errorBody(await check(readId()))).toMatchObject({ reason: 'refused', proof })
       })
 
       it('does not ask the app when the user wants to try again', async () => {
         await new Promise((resolve) => server.close(resolve))
-        expect((await check(readId(), undefined, true)).end).toHaveBeenCalledWith(READY)
+        expect((await check(readId(), undefined, true)).end).toHaveBeenCalledWith(readyOf())
         expect((await check('other', undefined, true)).writeHead).toHaveBeenCalledWith(
           409,
           expect.anything(),
@@ -1215,7 +1227,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             { name: 'Other', url: otherUrl },
           ]
           plugin.start({ apps }, jest.fn())
-          expect((await check(readId())).end).toHaveBeenCalledWith(READY)
+          expect((await check(readId())).end).toHaveBeenCalledWith(readyOf())
           expect(asked).not.toHaveBeenCalled()
         } finally {
           await new Promise((resolve) => other.close(resolve))
@@ -1374,7 +1386,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           expect(errorBody(other.res)).toMatchObject({ reason: 'changed' })
 
           const { res, setHeader } = click(named)
-          expect(res.end).toHaveBeenCalledWith(READY)
+          expect(res.end).toHaveBeenCalledWith(readyOf({ host: 'boat:3000' }))
           const [, cookies] = setHeader.mock.calls[0] as [string, string[]]
           visit(cookies[0]!.split(';')[0]!, asPage)
           expect(current()).toHaveBeenCalledTimes(1)
@@ -1401,7 +1413,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             headers: { host: 'boat:3000' },
           } as unknown as Request
           registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
-          expect(res.end).toHaveBeenCalledWith(READY)
+          expect(res.end).toHaveBeenCalledWith(readyOf({ host: 'boat:3000' }))
           expect(res.setHeader).not.toHaveBeenCalled()
         })
 
@@ -1513,6 +1525,28 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           expect(proxies[0]).toHaveBeenCalledTimes(2)
         })
 
+        it.each([
+          ['GET', '/plugins/x/proxy/0/__ewp-check__?at=1', false],
+          // The user has accepted another app there. That server has to remember it.
+          ['POST', '/plugins/x/proxy/0/__ewp-check__?at=1', true],
+          ['GET', '/login?next=/__ewp-check__', true],
+        ])('and lets the answer to a check change nothing (%s %s)', (method, url, isPassedOn) => {
+          const { on } = mockCreateProxyMiddleware.mock.calls[0]![0] as {
+            on: { proxyRes: (...args: unknown[]) => void }
+          }
+          const needed = { 'content-type': 'application/json', location: 'http://sso/' }
+          const others = { 'set-cookie': ['session=other'], 'clear-site-data': '"*"' }
+          const answer = Object.assign(new EventEmitter(), {
+            headers: { ...needed, ...others } as Record<string, unknown>,
+            pipe: jest.fn(),
+          })
+          const req = { method, originalUrl: `${PATH}grafana${url}`, headers: {} }
+          on.proxyRes(answer, req, { setHeader: jest.fn(), writeHead: jest.fn(), on: jest.fn() })
+          expect(Object.keys(answer.headers)).toEqual(
+            Object.keys(isPassedOn ? { ...needed, ...others } : needed),
+          )
+        })
+
         it('without getting in the way of another Signal K server', () => {
           // The same host with another port, or one that is an app here itself.
           const [other] = cookieFor('boat:3001').split(';')
@@ -1549,7 +1583,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           registeredGetHandlers.get('/open/:id/:place/__ewp-check__')!(req, res)
           return res
         }
-        expect(ask(ids[0]!).end).toHaveBeenCalledWith(READY)
+        expect(ask(ids[0]!).end).toHaveBeenCalledWith(readyOf({ route: `open/${ids[0]!}` }))
         expect(errorBody(ask('gone'))).toMatchObject({ reason: 'changed' })
         void plugin.stop()
         expect(errorBody(ask(ids[0]!))).toMatchObject({ reason: 'not-started' })
