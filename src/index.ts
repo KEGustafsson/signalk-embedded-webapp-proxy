@@ -9,9 +9,11 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   APP_HEADER,
   ERROR_HEADER,
+  checkedApp,
   CHANGED_ANSWER,
   NOT_STARTED_ANSWER,
   sendError,
+  serverKey,
   unknownAppAnswer,
   unreachableAnswer,
   unusablePageAnswer,
@@ -447,8 +449,7 @@ function stripInvalidHeaders(req: IncomingMessage): void {
  * a Signal K server with this plugin, too. Each one has names of its own.
  */
 function bindingPrefix(req: IncomingMessage): string {
-  const host = firstHeaderValue(req.headers?.host)
-  return `ewp-app-${createHash('sha256').update(host).digest('hex').slice(0, 8)}-`
+  return `ewp-app-${serverKey(req)}-`
 }
 
 /**
@@ -1522,8 +1523,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
               proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
-                // Only this plugin may say that an answer is its own error.
-                delete proxyRes.headers[ERROR_HEADER.toLowerCase()]
+                // Only this plugin may say that an answer is its own error. But
+                // a page of the same plugin behind this one waits for its answer.
+                if (req.headers?.[APP_HEADER.toLowerCase()] === undefined) {
+                  delete proxyRes.headers[ERROR_HEADER.toLowerCase()]
+                }
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {
@@ -1767,7 +1771,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         }
         const { id, place } = req.params
         const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
-        if (req.headers[APP_HEADER.toLowerCase()] !== undefined) {
+        if (checkedApp(req) !== undefined) {
           answerCheck(req, res, index, '')
           return
         }
@@ -1812,7 +1816,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             sendError(req, res, { ...unknownAppAnswer(appId), ...meant })
             return
           }
-          const meantFor = req.headers?.[APP_HEADER.toLowerCase()]
+          const meantFor = checkedApp(req)
           if (meantFor !== undefined) {
             // "Try again" after the page has said that this is another app now.
             // The user wants that one from now on.
@@ -1820,10 +1824,12 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
               const id = appIdentity(currentApps[idx]!)
               res.setHeader(
                 'Set-Cookie',
-                places.map((place) => bindingCookie(req, place, id)),
+                [...new Set([...places, String(idx)])].map((place) =>
+                  bindingCookie(req, place, id),
+                ),
               )
             }
-            answerCheck(req, res, idx, String(meantFor))
+            answerCheck(req, res, idx, meantFor)
             return
           }
           if (bound.some((id) => id !== pair.appId)) {

@@ -62,6 +62,9 @@ display:grid;place-items:center;border-radius:0 0 14px 14px;background:rgba(20,3
 .ewp-home-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px}
 .ewp-title{flex:1;margin:0;font-size:24px;font-weight:700;line-height:1.3;color:inherit}
 .ewp-message{margin:0 0 16px;padding:14px 16px;border-radius:12px;background:var(--ewp-accent-soft)}
+.ewp-message p{margin:0 0 12px}
+.ewp-message .ewp-button{background:var(--ewp-surface);border:1px solid var(--ewp-line)}
+.ewp-message .ewp-button:hover{border-color:var(--ewp-accent)}
 .ewp>.ewp-message{margin:24px 24px 0}
 .ewp>.ewp-login{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0;border-radius:0}
 .ewp-full.ewp-in-app>.ewp-bar~.ewp-login{margin-top:52px}

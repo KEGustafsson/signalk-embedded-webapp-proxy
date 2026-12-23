@@ -92,7 +92,7 @@ While an app is open, a bar above it lets you:
 - **Switch to another app.** The three apps you used last keep running, so switching back to them is instant and nothing you typed is lost.
 - **Go back to the list** with **Apps**, or with the browser's Back button.
 - **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
-- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser.
+- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser. After a change of its address or of how it is reached, the panel asks you to choose again.
 
 If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return with the Back button, it shows that app again.
 

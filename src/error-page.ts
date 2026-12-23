@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import type { IncomingMessage, ServerResponse } from 'http'
 import { FAILURE_TEXT, type FailureReason } from './shared/failure'
 
@@ -15,6 +15,26 @@ export const ERROR_HEADER = 'X-Embedded-Webapp-Proxy-Error'
  * page has said that this is another app now, the browser is bound to that one.
  */
 export const APP_HEADER = 'X-Embedded-Webapp-Proxy-App'
+
+/**
+ * Tells several Signal K servers with this plugin apart, also when one shows the
+ * other as an app. It stays the same when the server is started again, so that
+ * open pages still find it.
+ */
+export function serverKey(req: IncomingMessage): string {
+  const host = String(req.headers?.host ?? '')
+  return createHash('sha256').update(host).digest('hex').slice(0, 8)
+}
+
+/**
+ * Read which app a check of an error page is about. The answer is empty if the
+ * page knows no app, and undefined if this is no check, or one for the plugin of
+ * another server, which is behind this one.
+ */
+export function checkedApp(req: IncomingMessage): string | undefined {
+  const [server, app = ''] = String(req.headers?.[APP_HEADER.toLowerCase()] ?? '').split(' ')
+  return server === serverKey(req) ? app : undefined
+}
 
 export interface ErrorAnswer {
   status: number
@@ -177,15 +197,15 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,over=false,opening=false,timer,late;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),server=body.getAttribute('data-server'),running=false,over=false,opening=false,timer,late;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
 function say(text){if(state.textContent!==text)state.textContent=text}
-function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
+function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
 function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
-return fetch(start||location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
+return fetch(start||location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':server+' '+app}}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
 if(over||opening&&!clicked)return;
 var login=r.status===401||r.status===403;
@@ -216,8 +236,13 @@ const OPENS_ITSELF = ' data-opens-itself'
  */
 function wayBack(req: IncomingMessage & { originalUrl?: string }, answer: ErrorAnswer): string {
   if (req.method === 'GET') return answer.opensItself ? OPENS_ITSELF : ''
-  const start = /^\/[^?#]*?\/proxy\/[^/?#]+/.exec(req.originalUrl ?? '')?.[0]
-  return start ? ` data-start="${escapeHtml(start)}/"` : ''
+  const [, place, rest] = /^\/[^?#]*?\/proxy\/([^/?#]+)([^?#]*)/.exec(req.originalUrl ?? '') ?? []
+  if (place === undefined || rest === undefined) return ''
+  // Relative, because the browser may see another address: behind another web
+  // server, or as an app of another Signal K server.
+  const depth = rest.split('/').length - 1
+  const start = depth === 0 ? `${place}/` : `./${'../'.repeat(depth - 1)}`
+  return ` data-start="${escapeHtml(start)}"`
 }
 
 /** What the page does while it is open. */
@@ -230,13 +255,13 @@ function outlook(answer: ErrorAnswer, back: string): string {
     : '<p>This page tells you as soon as it is ready.</p>'
 }
 
-function renderPage(answer: ErrorAnswer, nonce: string, back: string): string {
+function renderPage(answer: ErrorAnswer, server: string, nonce: string, back: string): string {
   const advice = answer.advice.map((line) => `<li>${escapeHtml(line)}</li>`).join('')
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
-    `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"${back}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
+    `<body data-code="${escapeHtml(answer.code)}" data-server="${server}" data-app="${escapeHtml(answer.appId ?? '')}"${back}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
     `<ul>${advice}</ul>${outlook(answer, back)}<button id="retry" type="button">Try again</button>` +
     `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`
@@ -257,5 +282,5 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
   })
-  res.end(renderPage(answer, nonce, wayBack(req, answer)))
+  res.end(renderPage(answer, serverKey(req), nonce, wayBack(req, answer)))
 }
