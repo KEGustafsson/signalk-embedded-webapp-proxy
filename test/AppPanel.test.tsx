@@ -612,6 +612,37 @@ describe('what is shown first', () => {
     expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
   })
 
+  it('leaves a choice alone that was made in another tab', async () => {
+    const name = 'signalk-embedded-webapp-proxy.firstApp'
+    window.localStorage.setItem(name, 'grafana id0 id0 alone')
+    await renderPanel()
+    openMenu('Grafana')
+    const item = (): HTMLElement =>
+      screen.getByRole('menuitemcheckbox', { name: 'Show this app first' })
+    expect(item()).toBeChecked()
+
+    window.localStorage.setItem(name, 'portainer id1 id1 alone')
+    // Without the event, for example because this tab was asleep.
+    serve(APPS.map((app) => ({ ...app, id: `new-${app.id}` })))
+    fireEvent(document, new Event('visibilitychange'))
+    await settle()
+    expect(window.localStorage.getItem(name)).toBe('portainer id1 id1 alone')
+
+    fireEvent(window, new Event('storage'))
+    await settle()
+    expect(window.localStorage.getItem(name)).toBe('portainer id1 new-id1 alone')
+  })
+
+  it('shows at once what was chosen in another tab', async () => {
+    const name = 'signalk-embedded-webapp-proxy.firstApp'
+    window.localStorage.setItem(name, 'grafana id0 id0 alone')
+    await renderPanel()
+    openMenu('Grafana')
+    window.localStorage.removeItem(name)
+    fireEvent(window, new Event('storage'))
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' })).not.toBeChecked()
+  })
+
   it('forgets a choice that fits two entries, and does not offer it for them', async () => {
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2 id2 alone')
     await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Twin' }])

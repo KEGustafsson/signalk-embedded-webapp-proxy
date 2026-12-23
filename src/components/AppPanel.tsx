@@ -60,14 +60,22 @@ const AppPanel: React.FC = () => {
   }, [state, replace])
 
   React.useEffect(() => {
+    // The choice was changed in another tab.
+    const update = (): void => setFirstApp(readFirstApp())
+    window.addEventListener('storage', update)
+    return () => window.removeEventListener('storage', update)
+  }, [])
+
+  React.useEffect(() => {
     // Entries that are the same cannot be told apart. Forget the choice, or it
     // would move to the other one when the chosen one is removed. And keep up
     // with changes of the way to reach the app.
     const [chosen, another] = remembered(apps, firstApp)
     const next = !chosen ? firstApp : another ? null : toRemember(apps, chosen)
     if (next === firstApp) return
+    // Unless another tab has chosen something else.
+    if (readFirstApp() === firstApp) saveFirstApp(next)
     setFirstApp(next)
-    saveFirstApp(next)
   }, [apps, firstApp])
 
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)

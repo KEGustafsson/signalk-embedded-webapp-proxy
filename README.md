@@ -126,8 +126,6 @@ If an `appPath` is configured, the app is also accessible at:
 | First app (index 0, appPath `portainer`)  | `/plugins/signalk-embedded-webapp-proxy/proxy/0/` or `/plugins/signalk-embedded-webapp-proxy/proxy/portainer/` |
 | Second app (index 1, no appPath) | `/plugins/signalk-embedded-webapp-proxy/proxy/1/` |
 
-Browsers that open an app with an `appPath` by its index are taken to the address with the `appPath`, and to the same page there. Other programs can use both.
-
 The list of configured apps (name, index, appPath) is also available as JSON:
 
 ```http

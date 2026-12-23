@@ -1273,7 +1273,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           return { req, res }
         }
         const asPage = { accept: 'text/html', 'sec-fetch-dest': 'iframe' }
-        const PATH = '/plugins/signalk-embedded-webapp-proxy/proxy/grafana/'
+        const PATH = '/plugins/signalk-embedded-webapp-proxy/proxy/'
 
         beforeEach(() => {
           proxies.length = 0
@@ -1292,7 +1292,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
         it('with a cookie that the app does not get', () => {
           const [pair, ...attributes] = cookieFor('boat:3000').split('; ')
-          expect(pair).toMatch(new RegExp(`^ewp-app-[0-9a-f]{8}=${ids[0]}$`))
+          expect(pair).toMatch(new RegExp(`^ewp-app-[0-9a-f]{8}-grafana=${ids[0]}$`))
           expect(attributes).toEqual([`Path=${PATH}`, 'HttpOnly', 'SameSite=Lax'])
           const { req } = visit(`a=1; ${pair}; b="x=y"; ewp-app`)
           expect(proxies[0]).toHaveBeenCalledTimes(1)
@@ -1322,8 +1322,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           } as unknown as Request
           registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
           expect(res.writeHead).toHaveBeenCalledWith(204, expect.anything())
-          const [, cookie] = res.setHeader.mock.calls[0] as [string, string]
-          visit(cookie.split(';')[0]!, asPage)
+          const [, cookies] = res.setHeader.mock.calls[0] as [string, string[]]
+          visit(cookies[0]!.split(';')[0]!, asPage)
           expect(current()).toHaveBeenCalledTimes(1)
         })
 
@@ -1351,72 +1351,55 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           expect(res.setHeader).not.toHaveBeenCalled()
         })
 
-        describe('at its proper address', () => {
-          const ROOT = '/plugins/signalk-embedded-webapp-proxy/proxy'
-          const ask = (
-            written: string,
-            rest: string,
-            headers = {},
-            appId = 'grafana',
-          ): Response => {
+        describe('however its address is written', () => {
+          const ask = (written: string, cookie: string, method = 'GET', headers = {}): Response => {
             const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
             const req = {
-              method: 'GET',
-              params: { appId },
-              baseUrl: `${ROOT}/${written}`,
-              originalUrl: `${ROOT}/${written}${rest}`,
-              url: rest.startsWith('/') ? rest : `/${rest}`,
-              headers: { host: 'boat:3000', ...headers },
+              method,
+              params: { appId: written },
+              url: '/',
+              headers: { host: 'boat:3000', cookie, ...headers },
             } as unknown as Request
             registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
             return res
           }
+          const isRefused = (res: Response): boolean =>
+            (res.writeHead as jest.Mock).mock.calls[0]?.[0] === 409
 
-          it.each([
-            ['grafana', '', 'grafana/'],
-            ['grafana', '?a=/b/', 'grafana/?a=/b/'],
-            ['Grafana', '/', 'grafana/'],
-            ['gr%61fana', '/d/abc?x=1/2', 'grafana/d/abc?x=1/2'],
-            ['0', '//evil.example/x', 'grafana//evil.example/x'],
-          ])('which is not /%s%s', (written, rest, proper) => {
-            const appId = written === '0' ? '0' : decodeURIComponent(written)
-            for (const headers of [asPage, { referer: 'x' }, { 'sec-fetch-mode': 'cors' }]) {
-              const res = ask(written, rest, headers, appId)
-              const [status, sent] = (res.writeHead as jest.Mock).mock.calls[0] as [
-                number,
-                Record<string, string>,
-              ]
-              expect(status).toBe(307)
-              const from = `http://boat:3000${ROOT}/${written}${rest}`
-              expect(new URL(sent['Location']!, from).href).toBe(
-                `http://boat:3000${ROOT}/${proper}`,
-              )
-              expect(sent).not.toHaveProperty('Set-Cookie')
-            }
-            expect(proxies[0]).not.toHaveBeenCalled()
-            // Programs may not follow.
-            ask(written, rest, {}, appId)
-            expect(proxies[0]).toHaveBeenCalledTimes(1)
-          })
-
-          it('and leaves that one alone', () => {
-            ask('grafana', '/', asPage)
-            ask('1', '/x', asPage, '1')
-            expect(proxies[0]).toHaveBeenCalledTimes(1)
-            expect(proxies[1]).toHaveBeenCalledTimes(1)
-          })
-
-          it('also when it was bound before it had a name', () => {
+          it('by its number, or with other letters', () => {
             const cookie = cookieFor('boat:3000').split(';')[0]!
-            const res = ask('0', '/', { ...asPage, cookie }, '0')
-            const [, sent] = (res.writeHead as jest.Mock).mock.calls[0] as [
-              number,
-              Record<string, string>,
-            ]
-            expect(sent['Set-Cookie']).toBe(cookieFor('boat:3000'))
-            // But first of all, it has to be the same app.
-            const other = ask('0', '/', { ...asPage, cookie: cookie.replace(/=.*/, '=other') }, '0')
-            expect(other.writeHead).toHaveBeenCalledWith(409, expect.anything())
+            for (const written of ['grafana', 'Grafana', '0']) {
+              expect(isRefused(ask(written, cookie))).toBe(false)
+            }
+            expect(proxies[0]).toHaveBeenCalledTimes(3)
+            plugin.start({ apps: [{ ...apps[0], url: 'http://localhost:9000' }] }, jest.fn())
+            for (const written of ['grafana', 'Grafana', '0']) {
+              expect(isRefused(ask(written, cookie))).toBe(true)
+            }
+            expect(proxies.at(-1)).not.toHaveBeenCalled()
+
+            // "Try again" is for the place, whichever way it is written.
+            const again = ask('0', cookie, 'HEAD', { 'x-embedded-webapp-proxy-app': '' })
+            const [, cookies] = (again.setHeader as jest.Mock).mock.calls[0] as [string, string[]]
+            const bound = cookies.map((line) => line.split(';')[0]).join('; ')
+            expect(isRefused(ask('0', bound))).toBe(false)
+            expect(isRefused(ask('grafana', bound))).toBe(false)
+          })
+
+          it('also when it had no name before', () => {
+            const byNumber = cookieFor('boat:3000').replace(/-grafana=.*/, `-0=${ids[0]}`)
+            expect(isRefused(ask('0', byNumber))).toBe(false)
+            // The number belongs to another app now, which has a name.
+            plugin.start({ apps: [{ ...apps[0], url: 'http://localhost:9000' }] }, jest.fn())
+            expect(isRefused(ask('0', byNumber))).toBe(true)
+          })
+
+          it('without sending the cookies of the other apps along', () => {
+            const cookie = cookieFor('boat:3000').split(';')[0]!
+            const other = cookie.replace(/-grafana=.*/, '-other=its-id')
+            const { req } = visit(`a=1; ${other}; ${cookie}`)
+            expect(proxies[0]).toHaveBeenCalledTimes(1)
+            expect(req.headers.cookie).toBe('a=1')
           })
         })
 
@@ -1715,7 +1698,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
     it('connects a page only to the app it belongs to', () => {
       const plugin = pluginFactory(appWithServer)
-      plugin.start(oneApp(), jest.fn())
+      plugin.start(oneApp({ appPath: 'tool' }), jest.fn())
       const socket = { write: jest.fn(), end: jest.fn() }
       const connect = (cookie: string): IncomingMessage => {
         const url = '/plugins/signalk-embedded-webapp-proxy/proxy/0/ws'
@@ -1723,8 +1706,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         mockServer.emit('upgrade', req, socket, Buffer.alloc(0))
         return req
       }
-      const ours = `ewp-app-${createHash('sha256').update('').digest('hex').slice(0, 8)}`
+      const ours = `ewp-app-${createHash('sha256').update('').digest('hex').slice(0, 8)}-0`
       connect(`${ours}=another`)
+      connect(`${ours.replace(/0$/, 'tool')}=another`)
       expect(dummyProxy.upgrade).not.toHaveBeenCalled()
       expect(socket.end).toHaveBeenCalled()
       expect(connect('a=1').headers.cookie).toBe('a=1')
