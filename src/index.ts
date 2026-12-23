@@ -494,7 +494,9 @@ function isFromHere(req: IncomingMessage): boolean {
   const site = req.headers['sec-fetch-site']
   if (site !== undefined) return site === 'same-origin' || site === 'none'
   // On a local network without https, browsers leave it out.
-  const hosts = [req.headers.host, req.headers['x-forwarded-host']]
+  // Each web server in front can add the host that it was asked for.
+  const forwarded = String(req.headers['x-forwarded-host'] ?? '').split(',')
+  const hosts = [req.headers.host, ...forwarded.map((host) => host.trim())]
   try {
     return hosts.includes(new URL(req.headers.referer ?? '').host)
   } catch {

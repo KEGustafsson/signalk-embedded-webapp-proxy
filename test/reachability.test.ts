@@ -111,6 +111,8 @@ describe('probe', () => {
 })
 
 describe('createStatusChecker', () => {
+  afterEach(() => void jest.restoreAllMocks())
+
   it('keeps the index of the remaining apps when one entry is invalid', async () => {
     const probeApp = jest.fn(
       (app: ProbeTarget): Promise<ProbeResult> =>
@@ -134,7 +136,6 @@ describe('createStatusChecker', () => {
     now.mockReturnValue(7000)
     await check()
     expect(probeApp).toHaveBeenCalledTimes(2)
-    now.mockRestore()
   })
 })
 
