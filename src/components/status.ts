@@ -1,5 +1,5 @@
 import React from 'react'
-import { fetchStatus, type AppStatus } from './api'
+import { fetchStatus, type AppInfo, type AppStatus } from './api'
 
 const STATUS_INTERVAL_MS = 15_000
 
@@ -9,14 +9,16 @@ export function statusKey({ index, id }: { index: number; id: string }): string 
 }
 
 /** Keep asking which apps answer, while the list of apps is on screen. By {@link statusKey}. */
-export function useStatus(active: boolean): Map<string, AppStatus> {
+export function useStatus(apps: AppInfo[], active: boolean): Map<string, AppStatus> {
+  const latestApps = React.useRef(apps)
+  latestApps.current = apps
   const [status, setStatus] = React.useState(new Map<string, AppStatus>())
   React.useEffect(() => {
     if (!active) return
     const controller = new AbortController()
     const update = (): void => {
       if (document.hidden) return
-      fetchStatus(controller.signal).then(
+      fetchStatus(latestApps.current, controller.signal).then(
         (list) => setStatus(new Map(list.map((entry) => [statusKey(entry), entry]))),
         () => undefined, // Keep the last known status. The next round may work.
       )

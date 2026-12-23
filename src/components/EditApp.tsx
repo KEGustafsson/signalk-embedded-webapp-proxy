@@ -1,7 +1,7 @@
 import React from 'react'
 import { fullAddress, isSameDevice, uncheckedAddress } from './address'
 import { entryUrl, inspect, type AppEntry } from './api'
-import { isAppPathTaken } from './appPath'
+import { linkNameProblem } from './appPath'
 import { Button } from './Button'
 import { useLifetime } from './lifetime'
 import { Problem, type AddressProblem } from './Problem'
@@ -12,8 +12,6 @@ interface EditAppProps {
   busy: boolean
   onSave: (entry: AppEntry) => void
 }
-
-const LINK_NAME = /^[a-zA-Z][a-zA-Z0-9-]{0,63}$/
 
 /** Change one app. A new address is checked, and its settings are worked out again. */
 export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave }) => {
@@ -27,12 +25,7 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
   const set = (change: Partial<AppEntry>): void => setDraft({ ...draft, ...change })
   const isSignalK = address.trim().startsWith('/')
   const link = String(draft.appPath ?? '').trim()
-  const linkProblem =
-    link !== '' && !LINK_NAME.test(link)
-      ? 'Use letters, digits and hyphens, and start with a letter.'
-      : isAppPathTaken(link, others) && link !== ''
-        ? 'Another app already uses this name.'
-        : ''
+  const linkProblem = linkNameProblem(link, others)
   const timeout = Math.round(Number(seconds.replace(',', '.')) * 1000)
   const timeoutProblem = Number.isFinite(timeout) && timeout >= 0 ? '' : 'Type a number.'
   // A problem from the settings file must be visible from the start.
@@ -197,7 +190,7 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
           type="submit"
           className="ewp-primary"
           inactive={inactive}
-          disabled={linkProblem !== '' || timeoutProblem !== ''}
+          disabled={address.trim() === '' || linkProblem !== '' || timeoutProblem !== ''}
         >
           {checking ? 'Checking…' : 'Save'}
         </Button>

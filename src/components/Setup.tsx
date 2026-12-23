@@ -1,6 +1,7 @@
 import React from 'react'
 import { MAX_APPS } from '../shared/setup'
 import { AddApp } from './AddApp'
+import { entryProblem } from './appPath'
 import { fullAddress } from './address'
 import { ChangedElsewhereError, entryName, entryUrl, type AppEntry } from './api'
 import { Button } from './Button'
@@ -202,6 +203,7 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
         <ul className="ewp-rows">
           {apps.map((entry, index) => {
             const name = entryName(entry)
+            const obstacle = entryProblem(entry, apps.slice(0, index))
             return (
               <li key={`${String(index)} ${name}`} className="ewp-row" data-row={index}>
                 <AppBadge name={name} icon={entry.icon} />
@@ -210,6 +212,11 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
                   <span className="ewp-row-address">
                     {entryUrl(entry).startsWith('/') ? 'Signal K webapp' : fullAddress(entry)}
                   </span>
+                  {obstacle && (
+                    <span className="ewp-row-obstacle">
+                      This app is not shown. {obstacle} Choose “Change” to correct it.
+                    </span>
+                  )}
                 </span>
                 <Button
                   data-do="up"

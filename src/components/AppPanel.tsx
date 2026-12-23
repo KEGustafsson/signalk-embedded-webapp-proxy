@@ -86,7 +86,7 @@ const AppPanel: React.FC = () => {
   const shown = current && appRef(current)
   const settingUp = currentKey === SETUP
   const barVisible = !!current && (!fullScreen.active || barShown)
-  const status = useStatus(apps.length > 0 && !current && !settingUp)
+  const status = useStatus(apps, apps.length > 0 && !current && !settingUp)
 
   React.useEffect(() => {
     if (shown === undefined) return
