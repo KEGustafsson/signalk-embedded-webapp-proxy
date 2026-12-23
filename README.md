@@ -99,7 +99,7 @@ While an app is open, a bar above it lets you:
 - **Switch to another app.** The three apps you used last keep running, so switching back to them is instant and nothing you typed is lost.
 - **Go back to the list** with **Apps**, or with the browser's Back button.
 - **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
-- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser. After a change of its address or of how it is reached, the panel asks you to choose again.
+- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser. After a change of its address or of how it is reached, or when there is a second entry with the same settings, the panel asks you to choose again.
 
 If only one app is configured, it opens right away, unless you had chosen another one to see first. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return with the Back button, it shows that app again.
 
@@ -215,7 +215,7 @@ docker run -d \
 ## Security considerations
 
 - **Only proxy trusted internal applications.** The plugin performs no authentication of its own; any app reachable at the configured host:port will be forwarded to anyone with access to the SignalK UI.
-- **iframe same-origin access.** The embedded iframe uses `allow-same-origin` in its sandbox so that cookie and session-based authentication works in proxied apps (e.g. Portainer). This means proxied content runs at the SignalK admin origin and can read admin-origin cookies, `localStorage`, and `sessionStorage`. Only configure apps you fully trust.
+- **iframe same-origin access.** The embedded iframe uses `allow-same-origin` in its sandbox so that cookie and session-based authentication works in proxied apps (e.g. Portainer). This means proxied content runs at the SignalK admin origin and can read admin-origin cookies, `localStorage`, and `sessionStorage`. Only configure apps you fully trust. The sandbox also lets apps show dialogs and download files: without that, “Delete” buttons that ask first would do nothing, for example. It does not protect Signal K from an app.
 - **Content-Security-Policy is preserved, not stripped.** When `rewritePaths` is enabled, the proxy injects a small inline script into HTML responses. Rather than deleting the upstream app's `Content-Security-Policy` (which would also remove the app's own XSS containment), the proxy adds a per-response `nonce` to the policy's `script-src` and tags the injected script with the same nonce. A policy that already allows inline scripts via `'unsafe-inline'` is left untouched. Note: a CSP delivered via an in-page `<meta>` tag is not modified — if such an app fails to run with `rewritePaths`, configure it without `rewritePaths` (see below).
 - **Replacing an app by another one.** Give the new app a different **Name in links**. Cookies belong to the path, and browser tabs of the old app that are still open keep using it, so both would otherwise reach the new app.
 - **Stable numeric indices.** If one app entry fails validation, the remaining apps keep their original positional index (`/proxy/2/` stays `/proxy/2/` even if the app at index 1 was rejected) rather than silently shifting. For URLs that must survive config edits, prefer a **Name in links** (`appPath`) over the numeric index.
