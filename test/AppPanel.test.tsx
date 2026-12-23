@@ -577,6 +577,17 @@ describe('what is shown first', () => {
     expect(screen.getByTitle('Node-RED')).toBeInTheDocument()
   })
 
+  it('asks also when only one other app is left', async () => {
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer id1')
+    await renderPanel(APPS.slice(0, 1))
+    expect(document.querySelector('iframe')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('The app that you wanted to see first')
+    fireEvent.click(screen.getByRole('button', { name: 'Do not show an app first' }))
+    cleanup()
+    await renderPanel(APPS.slice(0, 1))
+    expect(screen.getByTitle('Grafana')).toBeInTheDocument()
+  })
+
   it('does not ask again when the user wants no app first', async () => {
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer old-id')
     await renderPanel()

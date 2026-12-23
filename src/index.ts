@@ -8,6 +8,7 @@ import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
 import {
   CHANGED_ANSWER,
+  changedAnswer,
   CHECK_PATH,
   NOT_STARTED_ANSWER,
   readCheck,
@@ -1820,14 +1821,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           }
           const check = readCheck(req)
           if (check) {
-            // "Try again" after the page has said that this is another app now.
-            // The user wants that one from now on.
-            if (check.again && !check.app && bound.length > 0) {
-              const id = appIdentity(currentApps[idx]!)
+            // The page has named another app than before, and the user wants that
+            // one from now on.
+            if (check.again && check.app === pair.appId && bound.some((id) => id !== pair.appId)) {
               res.setHeader(
                 'Set-Cookie',
                 [...new Set([...places, String(idx)])].map((place) =>
-                  bindingCookie(req, place, id),
+                  bindingCookie(req, place, pair.appId),
                 ),
               )
             }
@@ -1835,7 +1835,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             return
           }
           if (bound.some((id) => id !== pair.appId)) {
-            sendError(req, res, CHANGED_ANSWER)
+            sendError(req, res, changedAnswer(currentApps[idx]!.name, pair.appId))
             return
           }
           // Node has already answered this header. The proxy library skips its

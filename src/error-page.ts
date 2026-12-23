@@ -20,8 +20,8 @@ export interface Check {
   /** The app the page belongs to. Empty if it does not know one. */
   app: string
   /**
-   * The user has clicked "Try again". That opens the page whether the app runs or
-   * not, so it only matters which app is at the address.
+   * The user has clicked the button of the page. That opens it whether the app
+   * runs or not, so it only matters which app is at the address.
    */
   again: boolean
 }
@@ -73,6 +73,8 @@ export interface ErrorAnswer {
   title: string
   message: string
   advice: string[]
+  /** Text of the button that opens the page again, if it is not "Try again". */
+  button?: string
   /** The app that could not be shown, if there is one. */
   appId?: string
   /**
@@ -129,6 +131,20 @@ export const CHANGED_ANSWER: ErrorAnswer = {
   title: 'The settings of this app were changed',
   message: 'Its address may lead to another app now.',
   advice: ['Open it again from the list of apps.'],
+}
+
+/**
+ * The same, for a page. It names the app that is at the address now, and only
+ * that one is opened from here: the settings can be changed again meanwhile.
+ */
+export function changedAnswer(name: string, appId: string): ErrorAnswer {
+  return {
+    ...CHANGED_ANSWER,
+    message: `“${name}” is at this address now.`,
+    advice: ['To open another app, go back to the list of apps.'],
+    button: `Open “${name}”`,
+    appId,
+  }
 }
 
 export const NOT_STARTED_ANSWER: ErrorAnswer = {
@@ -303,7 +319,7 @@ function renderPage(
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
     `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"${check}${back}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
-    `<ul>${advice}</ul>${outlook(answer, back)}<button id="retry" type="button">Try again</button>` +
+    `<ul>${advice}</ul>${outlook(answer, back)}<button id="retry" type="button">${escapeHtml(answer.button ?? 'Try again')}</button>` +
     `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`
   )
