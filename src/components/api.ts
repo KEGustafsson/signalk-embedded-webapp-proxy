@@ -8,7 +8,7 @@ export interface AppInfo {
   index: number
   /** Stays the same only as long as the app leads to the same place in the same way. */
   id: string
-  /** The same, but only for the place. For what the browser remembers. */
+  /** The same, but only for the place. For the address of the panel. */
   addressId: string
   name: string
   appPath?: string
@@ -35,33 +35,9 @@ export function appRef(app: AppInfo): string {
   return `${appKey(app)} ${app.id}`
 }
 
-/** What stays the same when only the way to reach an app is changed. */
-const lastingPart = (app: AppInfo): string => `${app.appPath ?? ''} ${app.addressId} `
-
-const ALONE = ' alone'
-
-/**
- * For a browser that remembers an app: it can be anywhere in the list later.
- * Also says whether it was the only one with its name in links and address.
- */
-export function toRemember(apps: AppInfo[], app: AppInfo): string {
-  const similar = apps.filter((other) => lastingPart(other) === lastingPart(app))
-  return `${lastingPart(app)}${app.id}${similar.length === 1 ? ALONE : ''}`
-}
-
-/**
- * The apps that can be the remembered one. If there is more than one, nobody can
- * tell which it is.
- */
-export function remembered(apps: AppInfo[], memory: string | null): AppInfo[] {
-  if (memory === null) return []
-  const isAlone = memory.endsWith(ALONE)
-  const identity = isAlone ? memory.slice(0, -ALONE.length) : memory
-  const same = apps.filter((app) => `${lastingPart(app)}${app.id}` === identity)
-  // After a change of the way to reach it. But when there were similar ones, it
-  // can also have been removed, and one of those must not take its place.
-  if (same.length > 0 || !isAlone) return same
-  return apps.filter((app) => identity.startsWith(lastingPart(app)))
+/** For a browser that remembers an app: it can be anywhere in the list later. */
+export function appIdentity(app: AppInfo): string {
+  return `${app.appPath ?? ''} ${app.id}`
 }
 
 /** Leads to this app only, even when another one has taken its place by now. */

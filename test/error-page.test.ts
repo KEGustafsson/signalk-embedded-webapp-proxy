@@ -48,7 +48,7 @@ describe('sendError', () => {
     expect(headers['Content-Type']).toContain('text/html')
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
-    expect(body).toContain('data-code="refused" data-app="id-1"')
+    expect(body).toMatch(/data-code="refused" data-server="[0-9a-f]{8}" data-app="id-1"/)
   })
 
   it('promises only what the page will do', () => {
@@ -78,7 +78,11 @@ describe('sendError', () => {
     }
     const path = '/plugins/signalk-embedded-webapp-proxy/proxy/nas'
     expect(page('GET', `${path}/login`)).toContain(' data-opens-itself')
-    expect(page('POST', `${path}/login?next=/proxy/x`)).toContain(` data-start="${path}/"`)
+    // Relative: behind another server, the browser sees another address.
+    for (const rest of ['', '/', '/login?next=/proxy/x', '/a/b/']) {
+      const start = / data-start="([^"]*)"/.exec(page('POST', path + rest))![1]!
+      expect(new URL(start, `http://other/pi${path}${rest}`).pathname).toBe(`/pi${path}/`)
+    }
     expect(page('POST', `${path}/login`)).not.toContain('data-opens-itself')
     expect(page('POST', '/elsewhere')).not.toMatch(/data-(start|opens)/)
   })
@@ -173,6 +177,7 @@ describe('the script of the error page', () => {
           new Map([
             ['data-code', code],
             ['data-app', app],
+            ['data-server', 'server-1'],
             ['data-start', start],
           ]).get(name) ?? null,
         hasAttribute: () => opensItself,
@@ -231,7 +236,7 @@ describe('the script of the error page', () => {
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
     expect(requests[0]).toMatchObject({
-      headers: { 'X-Embedded-Webapp-Proxy-App': 'id-1' },
+      headers: { 'X-Embedded-Webapp-Proxy-App': 'server-1 id-1' },
       // A login page elsewhere can only be opened by the browser itself.
       redirect: 'manual',
     })
@@ -263,6 +268,18 @@ describe('the script of the error page', () => {
     click()
     await settle()
     expect(reload).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not write over the news that the app was changed', async () => {
+    open('refused', 'id-1')
+    const [answer, arrive] = later()
+    answers = [answer, null]
+    click()
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+    await arrive('changed')
+    pass(20_000)
+    expect(state.textContent).toContain('The settings of this app were changed')
   })
 
   it('shows another problem when there is one', async () => {
@@ -427,7 +444,7 @@ describe('the script of the error page', () => {
     expect(state.textContent).toBe('')
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]!.headers).toEqual({ 'X-Embedded-Webapp-Proxy-App': '' })
+    expect(requests[0]!.headers).toEqual({ 'X-Embedded-Webapp-Proxy-App': 'server-1 ' })
   })
 
   it.each([null, 'refused'])(
@@ -450,7 +467,7 @@ describe('the script of the error page', () => {
     expect(state.textContent).toBe('Opening…')
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]!.headers['X-Embedded-Webapp-Proxy-App']).toBe('id-1')
+    expect(requests[0]!.headers['X-Embedded-Webapp-Proxy-App']).toBe('server-1 id-1')
   })
 
   it.each([

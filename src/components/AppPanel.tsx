@@ -2,13 +2,12 @@ import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
 import {
+  appIdentity,
   appKey,
   appRef,
   appUrl,
   loadEntries,
-  remembered,
   saveEntries,
-  toRemember,
   type AppEntry,
   type AppInfo,
 } from './api'
@@ -54,7 +53,8 @@ const AppPanel: React.FC = () => {
 
   React.useEffect(() => {
     if (state !== 'ready' || readApp() !== null) return
-    const chosen = apps.length === 1 ? apps : remembered(apps, readFirstApp())
+    const chosen =
+      apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === readFirstApp())
     if (chosen.length === 1) replace(appKey(chosen[0]!))
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
@@ -66,19 +66,26 @@ const AppPanel: React.FC = () => {
     return () => window.removeEventListener('storage', update)
   }, [])
 
+  const opensFirst = (app: AppInfo): boolean => appIdentity(app) === firstApp
+  const saveFirst = (app: AppInfo | null): void => {
+    const next = app && appIdentity(app)
+    setFirstApp(next)
+    saveFirstApp(next)
+  }
+
   React.useEffect(() => {
     // Entries that are the same cannot be told apart. Forget the choice, or it
-    // would move to the other one when the chosen one is removed. And keep up
-    // with changes of the way to reach the app.
-    const [chosen, another] = remembered(apps, firstApp)
-    const next = !chosen ? firstApp : another ? null : toRemember(apps, chosen)
-    if (next === firstApp) return
-    // Unless another tab has chosen something else.
-    if (readFirstApp() === firstApp) saveFirstApp(next)
-    setFirstApp(next)
-    // Only with a new list. A tab in the background can have an old one. If it
-    // answered to a change of another tab, the two would never stop.
-  }, [apps])
+    // would move to the other one when the chosen one is removed.
+    if (apps.filter(opensFirst).length < 2) return
+    const stored = readFirstApp()
+    // Another tab can have chosen something else in the meantime.
+    if (stored === firstApp) saveFirst(null)
+    else setFirstApp(stored)
+  }, [apps, firstApp])
+
+  // With other settings, it is another app. The user decides whether they want it.
+  const isFirstMissing =
+    state === 'ready' && apps.length > 1 && firstApp !== null && !apps.some(opensFirst)
 
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
 
@@ -144,15 +151,7 @@ const AppPanel: React.FC = () => {
 
   // Two entries that are the same cannot be told apart later.
   const canOpenFirst = (app: AppInfo): boolean =>
-    remembered(apps, toRemember(apps, app)).length === 1
-
-  const opensFirst = (app: AppInfo): boolean => remembered(apps, firstApp).includes(app)
-
-  const toggleOpensFirst = (app: AppInfo): void => {
-    const next = opensFirst(app) ? null : toRemember(apps, app)
-    setFirstApp(next)
-    saveFirstApp(next)
-  }
+    apps.filter((other) => appIdentity(other) === appIdentity(app)).length === 1
 
   const save = async (entries: AppEntry[], loaded: AppEntry[]): Promise<void> => {
     await saveEntries(entries, loaded)
@@ -175,7 +174,7 @@ const AppPanel: React.FC = () => {
     const isHidden = !!root.current?.contains(active) && active.closest('[hidden]') !== null
     if (!isHidden && !(hadFocus.current && active === document.body)) return
     root.current?.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true })
-  }, [shown, state, barVisible, settingUp])
+  }, [shown, state, barVisible, settingUp, isFirstMissing])
 
   let content: React.ReactNode = null
   if (state === 'loading') {
@@ -234,6 +233,7 @@ const AppPanel: React.FC = () => {
         apps={apps}
         status={status}
         closed={closed}
+        onForgetFirst={isFirstMissing ? () => saveFirst(null) : undefined}
         onOpen={open}
         onSetup={() => open(SETUP)}
         onExitFullScreen={fullScreen.active ? fullScreen.toggle : undefined}
@@ -262,7 +262,11 @@ const AppPanel: React.FC = () => {
           onReload={() => void reload(current)}
           onSetup={() => open(SETUP)}
           onToggleFullScreen={fullScreen.toggle}
-          onToggleOpensFirst={canOpenFirst(current) ? () => toggleOpensFirst(current) : undefined}
+          onToggleOpensFirst={
+            canOpenFirst(current)
+              ? () => saveFirst(opensFirst(current) ? null : current)
+              : undefined
+          }
         />
       )}
       {current && fullScreen.active && !barShown && (
