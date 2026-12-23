@@ -344,6 +344,44 @@ describe('changing an app', () => {
     expect(saved()[0]!.url).toBe('http://10.0.0.9')
   })
 
+  it.each([
+    ['10.0.0.9:3000', 'http://10.0.0.9:3000'],
+    [':1880', 'http://127.0.0.1:1880'],
+    ['1880/ui', 'http://127.0.0.1:1880/ui'],
+  ])('completes the address "%s" that does not answer yet', async (typed, url) => {
+    await change('Grafana')
+    type('Address', typed)
+    await press('Save')
+    await press('Save anyway')
+    expect(saved()[0]!.url).toBe(url)
+  })
+
+  it('does not save something that is not an address', async () => {
+    inspected = 'offline'
+    await change('Grafana')
+    type('Address', 'not an address')
+    await press('Save')
+    await press('Save anyway')
+    expect(screen.getByRole('alert')).toHaveTextContent('does not look like the address')
+    expect(saved()[0]!.url).toBe('http://127.0.0.1:3001/')
+  })
+
+  it.each([
+    ['https://192.168.1.5:9444', true],
+    ['https://nas.example.com', false],
+  ])('trusts a certificate only on the device it was trusted on (%s)', async (address, trusted) => {
+    options.configuration.apps[2] = {
+      name: 'NAS',
+      url: 'https://192.168.1.5:9443',
+      allowSelfSigned: true,
+    }
+    await change('NAS')
+    type('Address', address)
+    await press('Save')
+    await press('Save anyway')
+    expect(saved()[2]).toMatchObject({ url: address, allowSelfSigned: trusted })
+  })
+
   it('does not save a path that leads nowhere', async () => {
     inspected = { ok: false, reason: 'invalid' }
     await change('Grafana')

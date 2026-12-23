@@ -105,14 +105,17 @@ function decodeEntities(text: string): string {
   })
 }
 
+// The patterns for pages stop at the next `<`. Otherwise a page made of nothing
+// but `<title` could keep this server busy for minutes.
+
 export function readTitle(html: string): string {
-  const title = /<title[^>]*>([^<]*)<\/title/i.exec(html)?.[1] ?? ''
+  const title = /<title[^<>]*>([^<]*)<\/title/i.exec(html)?.[1] ?? ''
   return decodeEntities(title).replace(/\s+/g, ' ').trim().slice(0, 60)
 }
 
 /** The icon a page declares, best for a tile first, else the traditional address. */
 export function findIconUrl(html: string, page: URL): URL {
-  const links = html.match(/<link\b[^>]*>/gi) ?? []
+  const links = html.match(/<link\b[^<>]*>/gi) ?? []
   const attribute = (tag: string, name: string): string => {
     const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)
     return decodeEntities(match?.[1] ?? match?.[2] ?? match?.[3] ?? '')
@@ -149,7 +152,7 @@ export function readAddress(text: string): string[] {
  * warning sign, so there a person has to decide.
  */
 export function isOwnNetwork(host: string): boolean {
-  if (!host.includes('.')) return true // `localhost`, or a name only the own network knows
+  if (!/[.:]/.test(host)) return true // `localhost`, or a name only the own network knows
   if (/\.(local|lan|home|internal|localdomain|home\.arpa)$/.test(host)) return true
   return /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\.[\d.]+$/.test(host)
 }
