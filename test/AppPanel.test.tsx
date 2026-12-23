@@ -195,6 +195,14 @@ describe('the list of apps', () => {
       old!.reject()
       await settle()
       expect(tile('Grafana')).toHaveTextContent('Ready')
+
+      // Over a slow connection, each answer comes after the next question.
+      await act(() => jest.advanceTimersByTimeAsync(30_000))
+      const [slow] = rounds.slice(-2)
+      const isOff = [{ index: 0, id: 'id0', online: false, reason: 'refused' }]
+      slow!.resolve({ ok: true, status: 200, json: () => Promise.resolve(isOff) })
+      await settle()
+      expect(tile('Grafana')).toHaveTextContent('Not running')
     } finally {
       jest.useRealTimers()
     }
@@ -702,6 +710,7 @@ describe('what is shown first', () => {
     await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Twin' }])
     expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('The app that you wanted to see first')
+    expect(screen.getByRole('status')).toHaveTextContent('not possible for two entries with the')
     expect(stored()).toBe('?')
 
     fireEvent.click(tile('Twin'))
@@ -714,6 +723,7 @@ describe('what is shown first', () => {
     goTo(addressOf())
     await renderPanel([{ ...APPS[2]!, index: 0, name: 'Twin' }])
     expect(document.querySelector('iframe')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).not.toHaveTextContent('not possible')
     fireEvent.click(tile('Twin'))
     openMenu('Twin')
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
