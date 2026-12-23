@@ -16,15 +16,18 @@ export function useApps(openApp: string | null): {
   apps: AppInfo[]
   state: LoadState
   retry: () => void
-  /** Reads the list again. Resolves to null if that is not possible right now. */
-  refresh: () => Promise<AppInfo[] | null>
+  /** The list is known, but the login to Signal K has expired since. */
+  loginExpired: boolean
+  /** Reads the list again. Resolves to why not if that is not possible right now. */
+  refresh: () => Promise<AppInfo[] | 'failed' | 'not-allowed'>
 } {
   const [apps, setApps] = React.useState<AppInfo[]>([])
   const [state, setState] = React.useState<LoadState>('loading')
+  const [loginExpired, setLoginExpired] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   const latest = React.useRef(0)
 
-  const load = React.useCallback(async (signal?: AbortSignal): Promise<AppInfo[] | null> => {
+  const load = React.useCallback(async (signal?: AbortSignal) => {
     const request = ++latest.current
     // A slow answer must not bring back an older list or problem.
     const isOutdated = (): boolean => request !== latest.current || signal?.aborted === true
@@ -34,16 +37,16 @@ export function useApps(openApp: string | null): {
       // Keep the same list if nothing has changed, so that nothing is drawn again.
       setApps((known) => (JSON.stringify(known) === JSON.stringify(list) ? known : list))
       setState('ready')
+      setLoginExpired(false)
       return list
     } catch (error) {
-      // Once there is a list, keep it: the server may just be restarting.
+      const problem = error instanceof NotAllowedError ? 'not-allowed' : 'failed'
       if (!isOutdated()) {
-        setState((now) => {
-          if (now === 'ready') return now
-          return error instanceof NotAllowedError ? 'not-allowed' : 'failed'
-        })
+        // Once there is a list, keep it: the server may just be restarting.
+        setState((now) => (now === 'ready' ? now : problem))
+        setLoginExpired(problem === 'not-allowed')
       }
-      return null
+      return problem
     }
   }, [])
 
@@ -69,7 +72,7 @@ export function useApps(openApp: string | null): {
 
   const refresh = React.useCallback(() => load(), [load])
 
-  return { apps, state, retry, refresh }
+  return { apps, state, loginExpired: loginExpired && state === 'ready', retry, refresh }
 }
 
 /**

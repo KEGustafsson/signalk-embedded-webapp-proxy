@@ -41,6 +41,7 @@ export const AppBar: React.FC<AppBarProps> = (props) => {
               app={app}
               onOpen={props.onOpen}
               aria-current={app === current ? 'page' : undefined}
+              data-focus={app === current ? '' : undefined}
             >
               <AppBadge name={app.name} />
               {app.name}
@@ -102,6 +103,7 @@ const AppMenu: React.FC<AppBarProps> = ({ current, opensFirst, onReload, onToggl
 
   const choose = (action: () => void) => () => {
     setOpen(false)
+    button.current?.focus()
     action()
   }
 

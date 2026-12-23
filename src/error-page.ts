@@ -107,14 +107,15 @@ export function unknownAppAnswer(appId: string): ErrorAnswer {
 }
 
 /**
- * True when a person is about to look at the answer. An app's own background
- * requests must keep getting JSON.
+ * True when a person is about to look at the answer, also after sending a form.
+ * An app's own background requests must keep getting JSON.
  *
  * Browsers describe a request with Sec-Fetch-Dest only on https and localhost.
  * Elsewhere, Upgrade-Insecure-Requests tells page loads from background requests.
  */
 export function isPageLoad(req: IncomingMessage): boolean {
-  if (req.method !== 'GET' || !String(req.headers?.accept ?? '').includes('text/html')) return false
+  if (req.method !== 'GET' && req.method !== 'POST') return false
+  if (!String(req.headers?.accept ?? '').includes('text/html')) return false
   const destination = req.headers['sec-fetch-dest']
   if (destination === undefined) return req.headers['upgrade-insecure-requests'] === '1'
   return ['document', 'iframe', 'frame'].includes(String(destination))
@@ -155,6 +156,9 @@ button{background:#7fb2ff;color:#0b1a2b}#state{color:#9fb0c0}}
 // "Try again" opens the page whether the app is back or not, so it only asks for
 // the app at this address (HEAD), which takes no time.
 //
+// After a form could not be sent, "Try again" leads to the start page of the
+// app, because loading this page again would send the form once more.
+//
 // An error without a mark comes from Signal K, when the login has expired, or
 // from a web server in front of it. A redirect leads to the login page of that
 // server, which only the browser itself can open.
@@ -164,7 +168,7 @@ var body=document.body,button=document.getElementById('retry'),state=document.ge
 var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,over=false,timer;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
-var opensItself=body.hasAttribute('data-opens-itself');
+var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
 function say(text){if(state.textContent!==text)state.textContent=text}
 function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
@@ -176,8 +180,8 @@ if(!now&&!login&&r.status>=400)throw 0;
 if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(app&&now==='not-started')say('Signal K is still starting this plugin.');
-else if(clicked)location.reload();
-else if(login)say('Please log in to Signal K again.');
+else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
+else if(clicked){if(start)location.href=start;else location.reload()}
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
 else{say('');if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)location.reload()}
@@ -190,13 +194,23 @@ running=true;check(false).then(function(){running=false})},5000);
 })();
 `
 
-function renderPage(answer: ErrorAnswer, nonce: string): string {
+/**
+ * How the page may be opened again. After a form could not be sent, only from
+ * the start page of the app: loading the page again would send the form twice.
+ */
+function wayBack(req: IncomingMessage & { originalUrl?: string }, answer: ErrorAnswer): string {
+  if (req.method === 'GET') return answer.opensItself ? ' data-opens-itself' : ''
+  const start = /^\/[^?#]*?\/proxy\/[^/?#]+/.exec(req.originalUrl ?? '')?.[0]
+  return start ? ` data-start="${escapeHtml(start)}/"` : ''
+}
+
+function renderPage(answer: ErrorAnswer, nonce: string, back: string): string {
   const advice = answer.advice.map((line) => `<li>${escapeHtml(line)}</li>`).join('')
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
-    `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"${answer.opensItself ? ' data-opens-itself' : ''}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
+    `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"${back}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
     `<ul>${advice}</ul><button id="retry" type="button">Try again</button>` +
     `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`
@@ -217,5 +231,5 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
   })
-  res.end(renderPage(answer, nonce))
+  res.end(renderPage(answer, nonce, wayBack(req, answer)))
 }

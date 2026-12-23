@@ -573,7 +573,11 @@ const unsentRequests = new WeakSet<IncomingMessage>()
 function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
   proxyReq.once('timeout', () => timedOutRequests.add(req))
   const socket = proxyReq.socket
-  if (!socket?.connecting) return
+  if (!socket?.connecting) {
+    // Without a network, the attempt to connect fails before anybody can see it.
+    if (socket?.destroyed) unsentRequests.add(req)
+    return
+  }
   const timer = setTimeout(() => {
     timedOutRequests.add(req)
     proxyReq.destroy(new Error(`no connection after ${String(CONNECT_TIMEOUT_MS / 1000)} s`))

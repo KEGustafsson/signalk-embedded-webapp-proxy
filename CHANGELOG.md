@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The old toolbar hid itself and came back only when a mouse pointer touched a
   6-pixel strip.
 - Full screen mode, with a handle to bring the bar back.
-- The last three apps keep running in the background while you use another one.
+- The three apps used last keep running, including the one on screen, so nothing
+  typed is lost when switching between them.
 - The open app is part of the page address: the browser's Back button returns
   to the list, a reload keeps the app open, and apps can be bookmarked.
 - "Show this app first" for each browser.

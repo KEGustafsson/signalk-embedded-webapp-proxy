@@ -2021,6 +2021,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
         // The app has not got the request.
         expect(pageFor(load(`${path}login?code=1`), refused)).toContain('data-opens-itself>')
+        // Neither if there is no network at all, where even connecting fails at once.
+        const destroyed = { ...proxyReq, socket: { connecting: false, destroyed: true } }
+        const offline = { ...pageLoad, socket: {}, originalUrl: `${path}a` } as unknown as Request
+        onProxyReq(destroyed, offline)
+        expect(pageFor(offline, refused)).toContain('data-opens-itself>')
         // The app may have got it.
         const login = load(`${path}login?code=1`)
         const start = load(path)

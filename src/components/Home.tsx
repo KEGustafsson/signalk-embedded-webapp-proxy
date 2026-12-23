@@ -34,7 +34,9 @@ export const Home: React.FC<HomeProps> = ({ apps, status, closed, onOpen, onExit
   return (
     <div className="ewp-home">
       <div className="ewp-home-head">
-        <h1 className="ewp-title">Apps</h1>
+        <h1 className="ewp-title" tabIndex={-1} data-focus>
+          Apps
+        </h1>
         {onExitFullScreen && (
           <button type="button" className="ewp-button" onClick={onExitFullScreen}>
             <Icon name="exitFullScreen" />

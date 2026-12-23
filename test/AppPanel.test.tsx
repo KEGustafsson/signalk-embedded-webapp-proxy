@@ -5,7 +5,10 @@ import AppPanel from '../src/components/AppPanel'
 import type { AppInfo, AppStatus } from '../src/components/api'
 
 const PLUGIN = '/plugins/signalk-embedded-webapp-proxy'
-const START = '#/e/signalk_embedded_webapp_proxy'
+const PAGE = '#/e/signalk_embedded_webapp_proxy'
+/** The page address that shows an app, or the list. */
+const addressOf = (app?: string): string => `/admin/${app ? `?app=${app}` : ''}${PAGE}`
+const goTo = (address: string): void => window.history.replaceState(null, '', address)
 
 const APPS: AppInfo[] = [
   { index: 0, id: 'id0', name: 'Grafana', appPath: 'grafana' },
@@ -53,7 +56,7 @@ const openMenu = (app: string): void =>
 async function goBack(): Promise<void> {
   await act(async () => {
     const changed = new Promise((resolve) =>
-      window.addEventListener('hashchange', resolve, { once: true }),
+      window.addEventListener('popstate', resolve, { once: true }),
     )
     window.history.back()
     await changed
@@ -65,7 +68,7 @@ async function goBack(): Promise<void> {
 beforeEach(() => {
   status = []
   serve(APPS)
-  window.history.replaceState(null, '', `/admin/${START}`)
+  goTo(addressOf())
   window.localStorage.clear()
   global.fetch = jest.fn((url: string) =>
     url === `${PLUGIN}/apps` ? appsAnswer() : json(status),
@@ -190,7 +193,7 @@ describe('the list of apps', () => {
 
   it('leaves Ctrl+click to the browser, which opens a new tab', async () => {
     await renderPanel()
-    expect(tile('Grafana')).toHaveAttribute('href', `${START}?app=grafana`)
+    expect(tile('Grafana')).toHaveAttribute('href', addressOf('grafana'))
     expect(fireEvent.click(tile('Grafana'), { ctrlKey: true })).toBe(true)
     expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
   })
@@ -229,7 +232,7 @@ describe('when the settings are changed on another device', () => {
     await wait(60_000)
     expect(document.querySelector('iframe')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Grafana was closed')
-    expect(window.location.hash).toBe(START)
+    expect(window.location.href).toBe(`http://localhost${addressOf()}`)
 
     fireEvent.click(tile('Grafana'))
     expect(screen.getByTitle('Grafana')).toHaveAttribute('src', `${PLUGIN}/open/id of Grafana/1`)
@@ -350,6 +353,61 @@ describe('when the settings are changed on another device', () => {
     expect(setAttribute).not.toHaveBeenCalledWith('src', expect.anything())
   })
 
+  it('does not move the frames of running apps when the order has changed', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Portainer'))
+    await wait(0)
+    switchTo('Grafana')
+    await wait(0)
+    const [grafana, portainer, ...others] = APPS
+    serve([portainer!, grafana!, ...others].map((app, index) => ({ ...app, index })))
+    // A browser loads a frame again when it is moved, but jsdom does not.
+    const moved: Node[] = []
+    const { insertBefore, appendChild } = Node.prototype
+    jest.spyOn(Node.prototype, 'insertBefore').mockImplementation(function (
+      this: Node,
+      node,
+      next,
+    ) {
+      moved.push(node)
+      return insertBefore.call(this, node, next)
+    })
+    jest.spyOn(Node.prototype, 'appendChild').mockImplementation(function (this: Node, node) {
+      moved.push(node)
+      return appendChild.call(this, node)
+    })
+    await wait(60_000)
+    expect(within(tabs()).getAllByRole('link')[0]).toHaveTextContent('Portainer')
+    const frames = ['Grafana', 'Portainer'].map((name) => screen.getByTitle(name))
+    expect(moved.filter((node) => frames.some((frame) => node.contains(frame)))).toEqual([])
+  })
+
+  it('asks for a new login when the old one has expired, and leaves the apps alone', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    await wait(0)
+    const frame = screen.getByTitle('Grafana')
+    const reload = jest.fn()
+    Object.defineProperty(frame, 'contentWindow', { value: { location: { reload } } })
+    const setSrc = jest.spyOn(HTMLIFrameElement.prototype, 'src', 'set')
+    appsAnswer = () => Promise.resolve({ ok: false, status: 401 })
+    await wait(60_000)
+    expect(screen.getByRole('alert')).toHaveTextContent('Your login to Signal K has expired')
+    expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute('target', '_blank')
+
+    openMenu('Grafana')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
+    await wait(0)
+    expect(reload).not.toHaveBeenCalled()
+    expect(setSrc).not.toHaveBeenCalled()
+    expect(screen.getByTitle('Grafana')).toBe(frame)
+
+    serve(APPS)
+    fireEvent(document, new Event('visibilitychange'))
+    await wait(0)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('ignores an older problem that arrives late', async () => {
     const answers: (() => void)[] = []
     appsAnswer = () =>
@@ -368,7 +426,7 @@ describe('when the settings are changed on another device', () => {
 
   it('forgets the chosen first app when another entry cannot be told apart from it', async () => {
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id of Grafana')
-    window.location.hash = `${START}?app=_1-${encodeURIComponent('id of Portainer')}`
+    goTo(addressOf(`_1-${encodeURIComponent('id of Portainer')}`))
     const [grafana, portainer] = numbered(['Grafana', 'Portainer'])
     await renderPanel([grafana!, portainer!])
     expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).not.toBeNull()
@@ -401,13 +459,13 @@ describe('what is shown first', () => {
   })
 
   it('opens the app named in the address', async () => {
-    window.location.hash = `${START}?app=portainer`
+    goTo(addressOf('portainer'))
     await renderPanel()
     expect(screen.getByTitle('Portainer')).toBeInTheDocument()
   })
 
   it('opens a bookmarked position only if the same app is still there', async () => {
-    window.location.hash = `${START}?app=_2-id2`
+    goTo(addressOf('_2-id2'))
     await renderPanel()
     expect(screen.getByTitle('Node-RED')).toBeInTheDocument()
     cleanup()
@@ -417,7 +475,7 @@ describe('what is shown first', () => {
   })
 
   it('shows the list when the address names an app that no longer exists', async () => {
-    window.location.hash = `${START}?app=removed`
+    goTo(addressOf('removed'))
     await renderPanel()
     expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
   })
@@ -530,6 +588,75 @@ it('needs no extra Back step after tapping the open app again', async () => {
   switchTo('Grafana')
   await goBack()
   expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+})
+
+describe('the page address', () => {
+  it('changes in a way that older admin pages do not react to', async () => {
+    const onHashChange = jest.fn()
+    window.addEventListener('hashchange', onHashChange)
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    expect(window.location.href).toBe(`http://localhost${addressOf('grafana')}`)
+    switchTo('Portainer')
+    await goBack()
+    expect(screen.getByRole('link', { current: 'page' })).toHaveTextContent('Grafana')
+    await settle()
+    expect(onHashChange).not.toHaveBeenCalled()
+    window.removeEventListener('hashchange', onHashChange)
+  })
+
+  it('is understood with the slash that newer servers add', async () => {
+    goTo('/admin/?app=grafana/' + PAGE)
+    await renderPanel()
+    expect(screen.getByTitle('Grafana')).toBeInTheDocument()
+    switchTo('Portainer')
+    expect(window.location.href).toBe(`http://localhost${addressOf('portainer')}`)
+  })
+
+  it('is left alone when the panel is closed, for the Back button of older servers', async () => {
+    goTo(addressOf('grafana').replace('?', '?theme=dark&'))
+    await renderPanel()
+    window.history.pushState(null, '', '#/dashboard')
+    cleanup()
+    expect(window.location.href).toBe('http://localhost/admin/?theme=dark&app=grafana#/dashboard')
+  })
+})
+
+describe('the keyboard focus', () => {
+  const currentTab = (): HTMLElement => screen.getByRole('link', { current: 'page' })
+
+  it('follows the view when the control that was used is gone', async () => {
+    await renderPanel()
+    tile('Grafana').focus()
+    fireEvent.click(tile('Grafana'))
+    expect(currentTab()).toHaveFocus()
+
+    const apps = screen.getByRole('button', { name: 'Apps' })
+    apps.focus()
+    fireEvent.click(apps)
+    expect(screen.getByRole('heading', { name: 'Apps' })).toHaveFocus()
+
+    fireEvent.click(tile('Portainer'))
+    currentTab().focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+    const handle = screen.getByRole('button', { name: 'Show the app bar' })
+    expect(handle).toHaveFocus()
+    fireEvent.click(handle)
+    expect(currentTab()).toHaveFocus()
+  })
+
+  it('returns to the menu button after a choice', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    openMenu('Grafana')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
+    expect(screen.getByRole('button', { name: 'More for Grafana' })).toHaveFocus()
+  })
+
+  it('is not taken from the rest of the admin page', async () => {
+    await renderPanel([APPS[0]!])
+    expect(document.body).toHaveFocus()
+  })
 })
 
 describe('an open app', () => {
@@ -672,6 +799,15 @@ describe('full screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
     fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
     expect(screen.queryByRole('button', { name: 'Exit full screen' })).not.toBeInTheDocument()
+  })
+
+  it('starts without the bar each time', () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show the app bar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+    expect(screen.getByRole('button', { name: 'Show the app bar' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apps' })).not.toBeInTheDocument()
   })
 
   it('ends with the Escape key', () => {
