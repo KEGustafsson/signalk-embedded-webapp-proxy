@@ -126,12 +126,15 @@ const AppMenu: React.FC<AppBarProps> = ({ current, opensFirst, onReload, onToggl
           <button type="button" role="menuitem" className="ewp-item" onClick={choose(onReload)}>
             Reload this app
           </button>
+          {/* The plugin wants to know where this comes from (see isFromHere). */}
+          {/* eslint-disable-next-line react/jsx-no-target-blank */}
           <a
             role="menuitem"
             className="ewp-item"
             href={appUrl(current)}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener"
+            referrerPolicy="same-origin"
             onClick={() => setOpen(false)}
           >
             Open in a new browser tab

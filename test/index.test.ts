@@ -67,7 +67,7 @@ const checkOf = (
   const url = `/__ewp-check__?at=${key}&app=${app}${again ? '&again' : ''}&time=1`
   return { url, originalUrl: root + url }
 }
-const READY = '{"ready":true}'
+const READY: unknown = expect.stringMatching(/^\{"ready":true,"proof":"[0-9a-f]{12}"\}$/)
 
 /** The list of apps without the generated ids, which most tests are not about. */
 function listedApps(res: Response): unknown {
@@ -1182,8 +1182,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       })
 
       it('says why the app cannot be reached', async () => {
+        const proof: unknown = expect.stringMatching(/^[0-9a-f]{12}$/)
         await new Promise((resolve) => server.close(resolve))
-        expect(errorBody(await check(readId()))).toMatchObject({ reason: 'refused' })
+        expect(errorBody(await check(readId()))).toMatchObject({ reason: 'refused', proof })
       })
 
       it('does not ask the app when the user wants to try again', async () => {
@@ -1243,8 +1244,10 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         ids = ((res.json as jest.Mock).mock.calls[0][0] as { id: string }[]).map(({ id }) => id)
       })
 
-      const open = (id: string, place: string, headers = {}): Response => {
+      /** From the panel, if nothing else is said. */
+      const open = (id: string, place: string, given = {}): Response => {
         const res = mockErrorResponse()
+        const headers = { 'sec-fetch-site': 'same-origin', ...given }
         const req = { method: 'GET', params: { id, place }, headers } as unknown as Request
         registeredGetHandlers.get('/open/:id/:place')!(req, res)
         return res
@@ -1294,11 +1297,30 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         }
         const cookieFor = (host: string): string => cookiesFor(host).at(-1)!
 
-        it('but not when the page of another site leads there', () => {
-          const headers = { host: 'boat:3000', 'sec-fetch-site': 'cross-site' }
+        it.each([
+          ['same-origin', 'http://other/', true],
+          ['none', undefined, true], // typed, or a bookmark
+          ['cross-site', 'http://boat:3000/admin/', false],
+          ['same-site', undefined, false], // another port, for example
+          // Browsers do not say it on a local network without https.
+          [undefined, 'http://boat:3000/admin/?app=grafana', true],
+          [undefined, 'http://outer:3000/admin/', true], // as an app of another server
+          [undefined, 'http://boat:3001/admin/', false],
+          [undefined, 'http://other/?http://boat:3000/', false],
+          [undefined, undefined, false],
+        ])('only when Signal K or the user leads there (%s, %s)', (site, referer, isBound) => {
+          const headers = {
+            host: 'boat:3000',
+            'x-forwarded-host': 'outer:3000',
+            'sec-fetch-site': site,
+            referer,
+          }
           const { writeHead } = open(ids[0]!, 'grafana', headers)
           expect(writeHead).toHaveBeenCalledWith(...leadsTo('grafana'))
-          expect((writeHead as jest.Mock).mock.calls[0]![1]).not.toHaveProperty('Set-Cookie')
+          const sent = (writeHead as jest.Mock).mock.calls[0]![1] as object
+          // The app does not get to know the address of the panel.
+          expect(sent).toHaveProperty('Referrer-Policy', 'no-referrer')
+          expect('Set-Cookie' in sent).toBe(isBound)
         })
 
         it('with a cookie that the app does not get', () => {

@@ -489,6 +489,19 @@ function placesOf(written: string, appConfig: AppConfig | null | undefined): str
   return name && name !== place ? [place, name] : [place]
 }
 
+/** Whether a page is opened from Signal K or by the user, and not from another site. */
+function isFromHere(req: IncomingMessage): boolean {
+  const site = req.headers['sec-fetch-site']
+  if (site !== undefined) return site === 'same-origin' || site === 'none'
+  // On a local network without https, browsers leave it out.
+  const hosts = [req.headers.host, req.headers['x-forwarded-host']]
+  try {
+    return hosts.includes(new URL(req.headers.referer ?? '').host)
+  } catch {
+    return false
+  }
+}
+
 /** Canonicalise a hostname for comparison: trim, lowercase, and strip trailing dots. */
 function normalizeHost(host: string): string {
   return host.trim().toLowerCase().replace(/\.+$/, '')
@@ -1401,7 +1414,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       return
     }
     if (check.again) {
-      sendReady(res)
+      sendReady(req, res)
       return
     }
     void probeForPages(statusTarget(appConfig)).then((result) => {
@@ -1412,7 +1425,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       }
       // An app without a start page is running, too. It may well have this page.
       if (result.online || result.reason === 'no-page') {
-        sendReady(res)
+        sendReady(req, res)
         return
       }
       sendError(req, res, unreachableAnswer(appConfig.name, appIdentity(appConfig), result.reason))
@@ -1788,14 +1801,16 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/`,
           // Not when the page of another site leads here. If the place belonged
           // to another app before, the user is asked.
-          ...(req.headers['sec-fetch-site'] === 'cross-site'
-            ? {}
-            : {
+          ...(isFromHere(req)
+            ? {
                 'Set-Cookie': placesOf(String(index), appConfig).map((place) =>
                   bindingCookie(req, place, appIdentity(appConfig)),
                 ),
-              }),
+              }
+            : {}),
           'Cache-Control': 'no-store',
+          // The app does not need to know where Signal K is.
+          'Referrer-Policy': 'no-referrer',
         })
         res.end()
       })
