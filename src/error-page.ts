@@ -6,9 +6,10 @@ import { FAILURE_TEXT, type FailureReason } from './shared/failure'
 export const ERROR_HEADER = 'X-Embedded-Webapp-Proxy-Error'
 
 /**
- * Sent by the error page with each check: the app it belongs to. After a change
- * of the settings, its address can lead to another app, which must not get
- * requests that were meant for the first one.
+ * Marks a check of the error page, and names the app it belongs to, if it knows
+ * one. The plugin answers a check itself. The app must not get it: a page
+ * address may work only once, for example at the end of a login. And after a
+ * change of the settings, the address can lead to another app.
  */
 export const APP_HEADER = 'X-Embedded-Webapp-Proxy-App'
 
@@ -134,11 +135,12 @@ body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
 .night button{background:#7fb2ff;color:#0b1a2b}.night #state{color:#8b9aa9}
 `
 
-// Checks in the background whether the page can be shown now, for as long as the
-// page is open: an app may be started hours later. A check asks for the page like
-// the browser does, and leaves only for another answer than the one on screen. A
-// single check without an answer is given up after 2 minutes, later than any
-// reasonable app needs, and the next one follows.
+// Checks whether the app is back, for as long as the page is open: an app may be
+// started hours later. It then opens the page again, and also when there is
+// another problem to show. If opening it has not helped, it waits before it does
+// so again, because the app may be running and only this page of it fail.
+//
+// An error without a mark comes from a web server in front of Signal K.
 //
 // The page stays with its app. While the plugin restarts it waits, and when its
 // address leads to another app or none, it stops. An address without an app is
@@ -147,6 +149,9 @@ const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
 var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,asked=false,timer;
+var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
+var wait=visit&&visit.type!=='reload'?0:code==='unusable-page'?30000:10000;
+function say(text){if(state.textContent!==text)state.textContent=text}
 // Same colours as the panel around it, or as the device when opened on its own.
 function night(){
 try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catch(e){}
@@ -155,20 +160,20 @@ body.classList.toggle('night',night());
 function check(){
 if(running||document.hidden&&!asked)return;
 running=true;
-var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},120000),headers={Accept:'text/html'};
-if(app)headers['${APP_HEADER}']=app;
-fetch(location.href,{cache:'no-store',redirect:'manual',signal:abort.signal,headers:headers}).then(function(r){
+var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
+fetch(location.href,{cache:'no-store',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
-if(app&&now==='not-started'){if(asked)state.textContent='Signal K is still starting this plugin.'}
-else if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);body.classList.add('changed');
-state.textContent='The settings of this app were changed. Open it again from the list of apps.'}
-else if(asked||now!==code)location.reload();
-}).catch(function(){if(asked)state.textContent='Signal K does not answer.'}).then(function(){clearTimeout(limit);running=asked=false});
+if(!now&&r.status>=500)throw 0;
+if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);body.classList.add('changed');
+say('The settings of this app were changed. Open it again from the list of apps.')}
+else if(app&&now==='not-started')say('Signal K is still starting this plugin.');
+else if(asked)location.reload();
+else if(now===code){wait=0;say('')}
+else if(Date.now()-opened>=wait)location.reload();
+}).catch(function(){say('Signal K does not answer.')}).then(function(){clearTimeout(limit);running=asked=false});
 }
-button.addEventListener('click',function(){state.textContent='Opening\\u2026';
-if(!app)return location.reload();
-asked=true;check()});
-if(code!=='unknown-app')timer=setInterval(check,code==='unusable-page'?30000:5000);
+button.addEventListener('click',function(){say('Opening\\u2026');asked=true;check()});
+if(code!=='unknown-app')timer=setInterval(check,5000);
 })();
 `
 

@@ -65,12 +65,13 @@ describe('the script of the error page', () => {
   type Listener = () => void
   let click: Listener
   let tick: () => Promise<void>
-  let answers: (string | null | Error)[]
+  /** What the checks get: a problem, a status without one, or no answer at all. */
+  let answers: (string | number | null | Error)[]
   let requests: { headers: Record<string, string> }[]
   let reload: jest.Mock
   let state: { textContent: string }
-  let intervalMs: number
-  let stopped: boolean
+  let checks: boolean
+  let clock: number
   let night: boolean
   /** What the page around the error page looks like. Missing when it is opened on its own. */
   let panel: { isNight: boolean } | undefined
@@ -80,16 +81,17 @@ describe('the script of the error page', () => {
   const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
   /** Runs the script like a browser would, with just enough of a page around it. */
-  function open(code: string, app: string): void {
+  function open(code: string, app: string, visit = 'navigate'): void {
     const { body } = answerTo(request(PAGE))
     const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
     answers = []
     requests = []
     reload = jest.fn()
     state = { textContent: '' }
-    stopped = false
-    const button = { addEventListener: (_: string, listener: Listener) => (click = listener) }
+    checks = false
+    clock = 0
     marks = []
+    const button = { addEventListener: (_: string, listener: Listener) => (click = listener) }
     const document = {
       hidden: false,
       body: {
@@ -108,12 +110,14 @@ describe('the script of the error page', () => {
       requests.push(init)
       const answer = answers.shift()
       if (answer instanceof Error) return Promise.reject(answer)
-      return Promise.resolve({ headers: { get: () => answer } })
+      const [status, problem] = typeof answer === 'number' ? [answer, null] : [204, answer]
+      return Promise.resolve({ status, headers: { get: () => problem } })
     }
     const setInterval = (check: Listener, ms: number): number => {
-      intervalMs = ms
+      checks = true
       tick = async () => {
-        if (!stopped) check()
+        clock += ms
+        if (checks) check()
         await settle()
       }
       return 1
@@ -126,9 +130,11 @@ describe('the script of the error page', () => {
       matchMedia: () => ({ matches: true }),
       document,
       location: { href: '/proxy/grafana/', reload },
+      performance: { getEntriesByType: () => (visit ? [{ type: visit }] : []) },
+      Date: { now: () => clock },
       fetch: fetchPage,
       setInterval,
-      clearInterval: () => (stopped = true),
+      clearInterval: () => (checks = false),
       setTimeout,
       clearTimeout,
       AbortController,
@@ -155,15 +161,35 @@ describe('the script of the error page', () => {
     expect(reload).not.toHaveBeenCalled()
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]!.headers).toEqual({
-      Accept: 'text/html',
-      'X-Embedded-Webapp-Proxy-App': 'id-1',
-    })
+    expect(requests[0]!.headers).toEqual({ 'X-Embedded-Webapp-Proxy-App': 'id-1' })
   })
 
   it('shows another problem when there is one', async () => {
     open('refused', 'id-1')
-    answers = ['unusable-page']
+    answers = ['timeout']
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['refused', 'reload', 2],
+    ['unusable-page', 'reload', 6],
+    ['unusable-page', '', 6], // a browser that does not tell
+    ['unusable-page', 'navigate', 1],
+  ])('does not hurry when only this page fails (%s, %s)', async (code, visit, checksNeeded) => {
+    open(code, 'id-1', visit)
+    answers = Array.from({ length: checksNeeded }, () => null)
+    for (let i = 1; i < checksNeeded; i++) await tick()
+    expect(reload).not.toHaveBeenCalled()
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens an app right away that was still off after opening it again', async () => {
+    open('refused', 'id-1', 'reload')
+    answers = ['refused', null]
+    await tick()
+    clock = 0
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
   })
@@ -180,15 +206,6 @@ describe('the script of the error page', () => {
     expect(marks).toEqual(['changed'])
   })
 
-  it('stays with its app while the plugin restarts', async () => {
-    open('refused', 'id-1')
-    answers = ['not-started', null]
-    await tick()
-    expect(reload).not.toHaveBeenCalled()
-    await tick()
-    expect(reload).toHaveBeenCalledTimes(1)
-  })
-
   it('stops when its app has been removed', async () => {
     open('refused', 'id-1')
     answers = ['unknown-app', null]
@@ -198,16 +215,44 @@ describe('the script of the error page', () => {
     expect(requests).toHaveLength(1)
   })
 
-  it('does not wait for an app at an address that has none', () => {
-    intervalMs = 0
-    open('unknown-app', '')
-    expect(intervalMs).toBe(0)
-    click()
+  it('says what it is waiting for, as long as that is true', async () => {
+    open('refused', 'id-1')
+    answers = ['not-started', new Error('offline'), 'not-started', 502, 'refused', null]
+    for (let i = 0; i < 2; i++) {
+      await tick()
+      expect(state.textContent).toBe('Signal K is still starting this plugin.')
+      await tick()
+      expect(state.textContent).toBe('Signal K does not answer.')
+    }
+    await tick()
+    expect(state.textContent).toBe('')
+    expect(reload).not.toHaveBeenCalled()
+    await tick()
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('opens the app again when the user asks for it, also if the check sees the same problem', async () => {
-    open('refused', 'id-1')
+  it('does not wait for an app at an address that has none', async () => {
+    open('unknown-app', '')
+    expect(checks).toBe(false)
+    answers = ['unknown-app']
+    click()
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for the plugin when it knows no app', async () => {
+    open('not-started', '')
+    answers = ['not-started', null]
+    await tick()
+    expect(reload).not.toHaveBeenCalled()
+    expect(state.textContent).toBe('')
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(requests[0]!.headers).toEqual({ 'X-Embedded-Webapp-Proxy-App': '' })
+  })
+
+  it('opens the app again when the user asks for it, whatever the check says', async () => {
+    open('refused', 'id-1', 'reload')
     answers = ['refused']
     click()
     expect(state.textContent).toBe('Opening…')
@@ -216,33 +261,20 @@ describe('the script of the error page', () => {
     expect(requests[0]!.headers['X-Embedded-Webapp-Proxy-App']).toBe('id-1')
   })
 
-  it('does not open another app when the user tries again', async () => {
-    open('refused', 'id-1')
-    answers = ['changed']
-    click()
-    await settle()
-    expect(reload).not.toHaveBeenCalled()
-    expect(state.textContent).toContain('settings of this app were changed')
-    expect(marks).toEqual(['changed'])
-  })
-
   it.each([
-    ['not-started', 'Signal K is still starting this plugin.'],
-    [new Error('offline'), 'Signal K does not answer.'],
-  ])('says why it could not try again (%s), and goes on waiting', async (answer, text) => {
+    ['changed', 'settings of this app were changed'],
+    ['not-started', 'still starting'],
+    [new Error('offline'), 'does not answer'],
+  ])('does not open just anything when the user asks (%s)', async (answer, text) => {
     open('refused', 'id-1')
-    answers = [answer, 'refused', null]
+    answers = [answer]
     click()
     await settle()
     expect(reload).not.toHaveBeenCalled()
-    expect(state.textContent).toBe(text)
-    await tick()
-    expect(reload).not.toHaveBeenCalled()
-    await tick()
-    expect(reload).toHaveBeenCalledTimes(1)
+    expect(state.textContent).toContain(text)
   })
 
-  it('uses the answer that is on its way when the user tries again', async () => {
+  it('uses the answer that is on its way when the user asks', async () => {
     open('refused', 'id-1')
     answers = ['refused']
     const checked = tick()
@@ -250,13 +282,5 @@ describe('the script of the error page', () => {
     await checked
     expect(requests).toHaveLength(1)
     expect(reload).toHaveBeenCalledTimes(1)
-  })
-
-  it('checks a page that cannot be used less often, and names no app if there is none', async () => {
-    open('unusable-page', '')
-    expect(intervalMs).toBe(30_000)
-    answers = ['unusable-page']
-    await tick()
-    expect(requests[0]!.headers).toEqual({ Accept: 'text/html' })
   })
 })

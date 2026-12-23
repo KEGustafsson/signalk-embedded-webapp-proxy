@@ -54,21 +54,23 @@ const AppPanel: React.FC = () => {
   const fullScreen = useFullScreen(root)
   const height = usePanelHeight(root, fullScreen.active)
 
-  const { apps, state, retry, reloadAfterRestart } = useApps(currentKey)
+  const { apps, state, retry, refresh, reloadAfterRestart } = useApps(currentKey)
 
   React.useEffect(() => {
     if (state !== 'ready' || readPlace().app !== null) return
     const chosen =
       apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === readFirstApp())
     if (chosen.length === 1) replace(appKey(chosen[0]!))
-    else if (chosen.length > 1) {
-      // Two entries that lead to the same place cannot be told apart. Forget the
-      // choice, or it would move to the other one when the chosen one is removed.
-      setFirstApp(null)
-      saveFirstApp(null)
-    }
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
+
+  React.useEffect(() => {
+    // Two entries that lead to the same place cannot be told apart. Forget the
+    // choice, or it would move to the other one when the chosen one is removed.
+    if (apps.filter((app) => appIdentity(app) === firstApp).length < 2) return
+    setFirstApp(null)
+    saveFirstApp(null)
+  }, [apps, firstApp])
 
   const { app: current, gone } = useOpenApp(apps, currentKey)
   const second = useOpenApp(apps, besideKey)
@@ -263,6 +265,7 @@ const AppPanel: React.FC = () => {
           fullScreen={fullScreen.active}
           opensFirst={firstApp === appIdentity(current)}
           onHome={() => open(null)}
+          onMenu={refresh}
           onOpen={switchTo}
           onReload={() => reload(appKey(current))}
           onSetup={() => open(SETUP)}

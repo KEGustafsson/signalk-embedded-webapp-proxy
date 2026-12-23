@@ -15,6 +15,8 @@ interface AppBarProps {
   fullScreen: boolean
   opensFirst: boolean
   onHome: () => void
+  /** The menu opens. What it offers must not lead to another app by now. */
+  onMenu: () => void
   onOpen: (key: string) => void
   onReload: () => void
   onToggleFullScreen: () => void
@@ -83,15 +85,9 @@ export const AppBar: React.FC<AppBarProps> = (props) => {
   )
 }
 
-const AppMenu: React.FC<AppBarProps> = ({
-  current,
-  opensFirst,
-  onReload,
-  onToggleOpensFirst,
-  onSetup,
-  night,
-  onToggleNight,
-}) => {
+const AppMenu: React.FC<AppBarProps> = (props) => {
+  const { current, opensFirst, night } = props
+  const { onMenu, onReload, onToggleOpensFirst, onSetup, onToggleNight } = props
   const [open, setOpen] = React.useState(false)
   const anchor = React.useRef<HTMLDivElement>(null)
   const button = React.useRef<HTMLButtonElement>(null)
@@ -143,7 +139,10 @@ const AppMenu: React.FC<AppBarProps> = ({
         aria-expanded={open}
         aria-label={`More for ${current.name}`}
         title="More"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open) onMenu()
+          setOpen(!open)
+        }}
       >
         <Icon name="more" />
       </button>
