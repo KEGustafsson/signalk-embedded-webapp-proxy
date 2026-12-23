@@ -196,6 +196,14 @@ describe('the script of the error page', () => {
     expect(requests).toHaveLength(1)
   })
 
+  it('does not wait for an app at an address that has none', () => {
+    intervalMs = 0
+    open('unknown-app', '')
+    expect(intervalMs).toBe(0)
+    click()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves the decision to the browser when the user tries again', () => {
     open('refused', 'id-1')
     click()
