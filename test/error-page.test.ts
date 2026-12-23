@@ -403,6 +403,14 @@ describe('the script of the error page', () => {
   })
 
   it('waits for the plugin at an address that names its app', async () => {
+    open('not-started', 'id-1')
+    answers = ['not-started', 'changed']
+    await tick()
+    expect(state.textContent).toBe('')
+    await tick()
+    expect(state.textContent).toContain('The settings of this app were changed')
+    expect(reload).not.toHaveBeenCalled()
+
     open('not-started', '')
     answers = ['not-started', null]
     await tick()
