@@ -9,7 +9,6 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   APP_HEADER,
   ERROR_HEADER,
-  isPageLoad,
   CHANGED_ANSWER,
   NOT_STARTED_ANSWER,
   sendError,
@@ -439,60 +438,52 @@ function stripInvalidHeaders(req: IncomingMessage): void {
 }
 
 /**
- * Name of the cookie that is set when the panel opens an app: it says which app
- * the pages at this address belong to. The check that `/open` makes then also
- * holds for the next request, and for what a page sends later, when its address
- * can have been given to another app. An address that was opened without the
- * panel has no such cookie.
+ * When the panel opens an app, a cookie says which app the pages at its place
+ * belong to. The check that `/open` makes then also holds for the next request,
+ * and for what a page sends later, when its place can have been given to another
+ * app. A place that was opened without the panel has no such cookie.
  *
  * Browsers share cookies between all ports of a host, and an embedded app can be
- * a Signal K server with this plugin, too. Each one has a name of its own.
+ * a Signal K server with this plugin, too. Each one has names of its own.
  */
-function appCookieName(req: IncomingMessage): string {
+function bindingPrefix(req: IncomingMessage): string {
   const host = firstHeaderValue(req.headers?.host)
-  return `ewp-app-${createHash('sha256').update(host).digest('hex').slice(0, 8)}`
-}
-
-function appCookie(req: IncomingMessage, place: string, id: string): string {
-  const path = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${place}/`
-  return `${appCookieName(req)}=${id}; Path=${path}; HttpOnly; SameSite=Lax`
-}
-
-/** Read which app a request is meant for. The app itself does not get this cookie. */
-function takeAppCookie(req: IncomingMessage): string | undefined {
-  if (!req.headers?.cookie) return undefined
-  const ours = appCookieName(req)
-  let id: string | undefined
-  const others = req.headers.cookie.split(';').filter((pair) => {
-    const [name, value] = pair.split('=', 2)
-    if (name!.trim() !== ours || value === undefined) return true
-    id ??= value.trim()
-    return false
-  })
-  if (id === undefined) return undefined
-  const rest = others.join(';').trim()
-  if (rest) req.headers.cookie = rest
-  else delete req.headers.cookie
-  return id
+  return `ewp-app-${createHash('sha256').update(host).digest('hex').slice(0, 8)}-`
 }
 
 /**
- * An app with a name can be reached by its number, too, and names can be written
- * in several ways. The cookies of the app, and the one that binds its pages to
- * it, are for one address only. Browsers are taken there. Other programs may not
- * follow, and do not need to.
- *
- * The result is relative, so it is right behind another web server as well.
+ * The cookie is sent to all apps, because an address can be written in several
+ * ways: with the name of an app or its number, for example.
  */
-function properAddress(req: Request, place: string): string | undefined {
-  const { baseUrl, originalUrl, headers } = req
-  if (!baseUrl || !originalUrl) return undefined
-  const rest = originalUrl.slice(baseUrl.length)
-  const isProper = baseUrl.endsWith(`/${place}`) && rest.startsWith('/')
-  const isBrowser = isPageLoad(req) || !!headers.referer || !!headers['sec-fetch-mode']
-  if (isProper || !isBrowser) return undefined
-  const depth = rest.split('?', 1)[0]!.split('/').length - 1
-  return `${'../'.repeat(depth)}${place}/${rest.replace(/^\//, '')}`
+function bindingCookie(req: IncomingMessage, place: string, id: string): string {
+  const path = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/`
+  return `${bindingPrefix(req)}${place}=${id}; Path=${path}; HttpOnly; SameSite=Lax`
+}
+
+/** Read which app belongs to which place. The apps themselves do not get these cookies. */
+function takeBindings(req: IncomingMessage): Map<string, string> {
+  const bindings = new Map<string, string>()
+  if (!req.headers?.cookie) return bindings
+  const prefix = bindingPrefix(req)
+  const others = req.headers.cookie.split(';').filter((pair) => {
+    const [name, value] = pair.split('=', 2)
+    const cookie = name!.trim()
+    if (!cookie.startsWith(prefix) || value === undefined) return true
+    bindings.set(cookie.slice(prefix.length), value.trim())
+    return false
+  })
+  if (bindings.size === 0) return bindings
+  const rest = others.join(';').trim()
+  if (rest) req.headers.cookie = rest
+  else delete req.headers.cookie
+  return bindings
+}
+
+/** The places that an address stands for: as it is written, and with the name of the app. */
+function placesOf(written: string, appConfig: AppConfig | null | undefined): string[] {
+  const place = written.toLowerCase()
+  const name = appConfig?.appPath
+  return name && name !== place ? [place, name] : [place]
 }
 
 /** Canonicalise a hostname for comparison: trim, lowercase, and strip trailing dots. */
@@ -1667,8 +1658,10 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             reject404()
             return
           }
-          const boundTo = takeAppCookie(req)
-          if (boundTo !== undefined && boundTo !== pair.appId) {
+          const bindings = takeBindings(req)
+          const isOther = (place: string): boolean =>
+            (bindings.get(place) ?? pair.appId) !== pair.appId
+          if (placesOf(appId, handlerApps[index]).some(isOther)) {
             reject404()
             return
           }
@@ -1786,7 +1779,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         const at = appConfig.appPath || String(index)
         res.writeHead(302, {
           Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/`,
-          'Set-Cookie': appCookie(req, at, appIdentity(appConfig)),
+          'Set-Cookie': bindingCookie(req, at, appIdentity(appConfig)),
           'Cache-Control': 'no-store',
         })
         res.end()
@@ -1802,14 +1795,16 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           // an explicit narrowing because Request has extra methods.
           stripInvalidHeaders(req)
           const appId = firstHeaderValue(req.params['appId'])
-          const boundTo = takeAppCookie(req)
+          const bindings = takeBindings(req)
+          const idx = started ? resolveAppIndex(appId, currentApps) : -1
+          const places = placesOf(appId, currentApps[idx])
+          const bound = places.flatMap((place) => bindings.get(place) ?? [])
           // The page then notices when another app takes the place.
-          const meant = boundTo === undefined ? {} : { appId: boundTo }
+          const meant = bound[0] === undefined ? {} : { appId: bound[0] }
           if (!started) {
             sendError(req, res, { ...NOT_STARTED_ANSWER, ...meant })
             return
           }
-          const idx = resolveAppIndex(appId, currentApps)
           const pair = idx >= 0 && idx < proxies.length ? proxies[idx] : undefined
           if (!pair) {
             sendError(req, res, { ...unknownAppAnswer(appId), ...meant })
@@ -1819,26 +1814,18 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           if (meantFor !== undefined) {
             // "Try again" after the page has said that this is another app now.
             // The user wants that one from now on.
-            if (req.method === 'HEAD' && !meantFor && boundTo !== undefined) {
+            if (req.method === 'HEAD' && !meantFor && bound.length > 0) {
               const id = appIdentity(currentApps[idx]!)
-              res.setHeader('Set-Cookie', appCookie(req, appId, id))
+              res.setHeader(
+                'Set-Cookie',
+                places.map((place) => bindingCookie(req, place, id)),
+              )
             }
             answerCheck(req, res, idx, String(meantFor))
             return
           }
-          if (boundTo !== undefined && boundTo !== pair.appId) {
+          if (bound.some((id) => id !== pair.appId)) {
             sendError(req, res, CHANGED_ANSWER)
-            return
-          }
-          const place = currentApps[idx]?.appPath || String(idx)
-          const proper = properAddress(req, place)
-          if (proper !== undefined) {
-            res.writeHead(307, {
-              Location: proper,
-              ...(boundTo === undefined ? {} : { 'Set-Cookie': appCookie(req, place, boundTo) }),
-              'Cache-Control': 'no-store',
-            })
-            res.end()
             return
           }
           // Node has already answered this header. The proxy library skips its
