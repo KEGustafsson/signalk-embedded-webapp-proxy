@@ -93,6 +93,7 @@ background:var(--ewp-surface);border:1px solid var(--ewp-line);color:inherit;tex
 .ewp-row .ewp-badge{width:40px;height:40px;border-radius:10px;font-size:20px;margin-right:6px}
 .ewp-row-text{flex:1;min-width:140px}
 .ewp-row-name{display:block;font-weight:600;overflow-wrap:anywhere}
+.ewp-row-obstacle{display:block;font-size:14px;color:var(--ewp-off)}
 .ewp-row-address{display:block;font-size:14px;color:var(--ewp-muted);overflow-wrap:anywhere}
 .ewp-button:disabled,.ewp-button[aria-disabled]{opacity:.4;cursor:default;background:none}
 .ewp-primary:disabled,.ewp-primary[aria-disabled]{opacity:.6;background:var(--ewp-accent)}

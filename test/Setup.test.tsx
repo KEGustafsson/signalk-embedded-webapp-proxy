@@ -63,6 +63,9 @@ function serve(url: string, init?: RequestInit): Promise<unknown> {
     case '/skServer/webapps':
       return answer(WEBAPPS)
     default:
+      if (url === `${PLUGIN}/status`) {
+        return answer(saved().map((app, index) => ({ index, id: app.url, online: true })))
+      }
       return answer([])
   }
 }
@@ -424,6 +427,38 @@ describe('adding an app', () => {
     await press('Back')
     expect(screen.getByRole('heading', { name: 'Add your first app' })).toBeInTheDocument()
   })
+})
+
+it('says on its tile when a webapp of this server has been uninstalled', async () => {
+  options.configuration.apps = [
+    { name: 'Charts', url: '/charts/', localPath: '/charts/' },
+    { name: 'Gauges', url: '/gauges/', localPath: '/gauges/' },
+  ]
+  missing = '/charts/'
+  render(<AppPanel />)
+  await settle()
+  const [charts, gauges] = within(screen.getByRole('list')).getAllByRole('link')
+  expect(charts).toHaveTextContent('Page not found')
+  expect(gauges).toHaveTextContent('Ready')
+})
+
+it('marks the apps that cannot be used because of their settings', async () => {
+  options.configuration.apps = [
+    { name: 'Good', url: 'http://a/', appPath: 'same', timeout: 5 },
+    { name: 'Twin', url: 'http://b/', appPath: 'Same' },
+    { name: 'Odd', url: 'http://c/', appPath: 'my_app' },
+    { name: 'Lost' },
+    { name: 'Slow', url: 'http://d/', timeout: 'long' as unknown as number },
+  ]
+  await openSetup()
+  const rows = screen.getAllByRole('listitem').map((row) => row.textContent)
+  expect(rows[0]).not.toContain('not shown')
+  expect(rows[1]).toContain('This app is not shown. Its name in links is not possible')
+  expect(rows[2]).toContain('Its name in links')
+  expect(rows[3]).toContain('It has no address.')
+  expect(rows[4]).toContain('Its longest wait')
+  await press('Change Lost')
+  expect(button('Save')).toBeDisabled()
 })
 
 describe('changing an app', () => {

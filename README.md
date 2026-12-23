@@ -94,7 +94,7 @@ Once the plugin is enabled and configured:
 3. Click **Embedded Webapp Proxy**
 4. Tap an app to open it
 
-The list shows for each app whether it is ready. If it is not, it says why, for example _Not running_ or _Certificate not trusted_.
+The list shows for each app whether it is ready. For this, the plugin asks each app for its start page every 15 seconds while the list is on screen. If it is not, it says why, for example _Not running_ or _Certificate not trusted_.
 
 While an app is open, a bar above it lets you:
 
@@ -150,7 +150,7 @@ GET /plugins/signalk-embedded-webapp-proxy/status
 ]
 ```
 
-`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`. `id` is also part of the list of apps. It stays the same as long as the app leads to the same address.
+`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`. `id` is also part of the list of apps. It changes when the address of the app or the way it is reached is changed in the settings.
 
 ## Application-specific setup notes
 

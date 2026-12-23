@@ -1,6 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'http'
 import { runInNewContext } from 'vm'
-import { ERROR_HEADER, isPageLoad, sendError, unreachableAnswer } from '../src/error-page'
+import {
+  ERROR_HEADER,
+  isPageLoad,
+  sendError,
+  unreachableAnswer,
+  type ErrorAnswer,
+} from '../src/error-page'
 
 const request = (headers: Record<string, string>, method = 'GET'): IncomingMessage =>
   ({ method, headers }) as unknown as IncomingMessage
@@ -40,6 +46,23 @@ describe('sendError', () => {
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
     expect(body).toContain('data-code="refused" data-app="id-1"')
+  })
+
+  it('promises only what the page will do', () => {
+    const page = (answer: Partial<ErrorAnswer>, method = 'GET'): string => {
+      const res = { writeHead: jest.fn(), end: jest.fn() }
+      const refused = unreachableAnswer('NAS', 'id-1', 'refused')
+      sendError(request(PAGE, method), res as unknown as ServerResponse, { ...refused, ...answer })
+      return (res.end.mock.calls[0] as [string])[0].replace(/<script[^]*$/, '')
+    }
+    const byItself = 'It opens here by itself as soon as it is ready.'
+    const tells = 'This page tells you as soon as it is ready.'
+    expect(page({ opensItself: true })).toContain(byItself)
+    expect(page({ opensItself: false })).toContain(tells)
+    expect(page({ opensItself: true }, 'POST')).toContain(tells)
+    for (const code of ['unusable-page', 'changed', 'certificate']) {
+      expect(page({ code, opensItself: true })).not.toMatch(/by itself|tells you/)
+    }
   })
 
   it('never sends a form again', () => {

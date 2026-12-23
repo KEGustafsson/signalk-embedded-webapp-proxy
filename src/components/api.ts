@@ -57,8 +57,22 @@ export function fetchApps(signal?: AbortSignal): Promise<AppInfo[]> {
   return readJson<AppInfo[]>(`${PLUGIN_PATH}/apps`, signal ? { signal } : {})
 }
 
-export function fetchStatus(signal: AbortSignal): Promise<AppStatus[]> {
-  return readJson<AppStatus[]>(`${PLUGIN_PATH}/status`, { signal })
+/** Whether there is anything at a path of this Signal K server. */
+async function isThere(path: string, signal: AbortSignal): Promise<boolean> {
+  return (await fetch(path, { method: 'HEAD', signal })).status !== 404
+}
+
+export async function fetchStatus(apps: AppInfo[], signal: AbortSignal): Promise<AppStatus[]> {
+  const list = await readJson<AppStatus[]>(`${PLUGIN_PATH}/status`, { signal })
+  return Promise.all(
+    list.map(async (status) => {
+      // The plugin does not know whether a webapp of this server is still installed.
+      const { index, id } = status
+      const path = apps.find((app) => app.index === index && app.id === id)?.localPath
+      if (path === undefined || (await isThere(path, signal))) return status
+      return { index, id, online: false as const, reason: 'no-page' as const }
+    }),
+  )
 }
 
 function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
@@ -79,8 +93,7 @@ export async function inspect(
   if (!result.ok || !result.app.url.startsWith('/')) return result
   // A webapp of this Signal K server. Whether it exists is best seen from here.
   const { url } = result.app
-  const { status } = await fetch(url, { method: 'HEAD', signal })
-  return status === 404 ? { ok: false, reason: 'no-page', address: url } : result
+  return (await isThere(url, signal)) ? result : { ok: false, reason: 'no-page', address: url }
 }
 
 /** Look for apps on the device Signal K runs on. */

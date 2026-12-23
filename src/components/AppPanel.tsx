@@ -50,7 +50,7 @@ const AppPanel: React.FC = () => {
   const [choosing, setChoosing] = React.useState(false)
   const [share, setShare] = React.useState(readShare)
   const [dragging, setDragging] = React.useState(false)
-  const { app: currentKey, beside: besideKey, open, replace } = useNavigation()
+  const { app: currentKey, beside: besideKey, meant, open, replace } = useNavigation()
   const { night, toggleNight } = useNight()
   const hasRoomForTwo = useMedia('(min-width: 700px)')
   const stacked = useMedia('(orientation: portrait)')
@@ -75,8 +75,8 @@ const AppPanel: React.FC = () => {
     saveFirstApp(null)
   }, [apps, firstApp])
 
-  const { app: current, gone } = useOpenApp(apps, currentKey)
-  const second = useOpenApp(apps, besideKey)
+  const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
+  const second = useOpenApp(apps, besideKey, state === 'ready', null)
   const beside = (hasRoomForTwo && second.app !== current && second.app) || null
 
   React.useEffect(() => {
@@ -99,7 +99,7 @@ const AppPanel: React.FC = () => {
   const besideNow = beside && appKey(beside)
   const settingUp = currentKey === SETUP
   const barVisible = !!current && (!fullScreen.active || barShown)
-  const status = useStatus(apps.length > 0 && !current && !settingUp)
+  const status = useStatus(apps, apps.length > 0 && !current && !settingUp)
 
   React.useEffect(() => {
     setChoosing(false)
@@ -126,7 +126,8 @@ const AppPanel: React.FC = () => {
     const frame = frames.current.get(appKey(app))
     const list = await refresh()
     // The panel asks for the login. Until then, the app is best left as it is.
-    if (list === 'not-allowed') return
+    // And a newer request knows better than an outdated one.
+    if (list === 'not-allowed' || list === 'outdated') return
     // If another app has taken its place, the panel closes this one by itself.
     if (list !== 'failed' && !list.some((other) => appRef(other) === appRef(app))) return
     if (!frame || frames.current.get(appKey(app)) !== frame) return

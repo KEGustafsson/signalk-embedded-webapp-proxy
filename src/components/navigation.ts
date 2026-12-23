@@ -16,6 +16,14 @@ import React from 'react'
 
 const APP = 'app'
 const BESIDE = 'with'
+/** Only in links: which app was meant, in case its name belongs to another one by now. */
+const MEANT = 'appId'
+
+function read(name: string): string | null {
+  const value = new URLSearchParams(window.location.search).get(name)
+  // Newer servers redirect to an address that ends with a slash. No value has one.
+  return value && value.replace(/\/$/, '')
+}
 
 /** Shown in place of an app. No app can have this key (see appKey). */
 export const SETUP = '_setup'
@@ -28,15 +36,16 @@ export interface Place {
 }
 
 export function readPlace(): Place {
-  const params = new URLSearchParams(window.location.search)
-  // Newer servers redirect to an address that ends with a slash. No key has one.
-  const read = (name: string): string | null => params.get(name)?.replace(/\/$/, '') ?? null
   const app = read(APP)
   return { app, beside: app === null ? null : read(BESIDE) }
 }
 
 /** The page address of a place. */
-export function hrefFor(app: string | null, beside: string | null = null): string {
+export function hrefFor(
+  app: string | null,
+  beside: string | null = null,
+  meant: string | null = null,
+): string {
   const params = new URLSearchParams(window.location.search)
   const set = (name: string, value: string | null): void => {
     if (value === null) params.delete(name)
@@ -44,11 +53,14 @@ export function hrefFor(app: string | null, beside: string | null = null): strin
   }
   set(APP, app)
   set(BESIDE, app === null ? null : beside)
+  set(MEANT, meant)
   const query = params.toString()
   return `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
 }
 
 export interface Navigation extends Place {
+  /** Identity of the app that a link to `app` was meant for, if it was opened by one. */
+  meant: string | null
   /** Show an app, or the list of apps for null, with another one beside it if given. */
   open: (app: string | null, beside?: string | null) => void
   /** Show one app or the list, without adding a step for the Back button. */
@@ -57,6 +69,7 @@ export interface Navigation extends Place {
 
 export function useNavigation(): Navigation {
   const [place, setPlace] = React.useState(readPlace)
+  const [meant] = React.useState(() => read(MEANT))
 
   React.useEffect(() => {
     const update = (): void => setPlace(readPlace())
@@ -76,5 +89,10 @@ export function useNavigation(): Navigation {
     setPlace({ app, beside: null })
   }, [])
 
-  return { ...place, open, replace }
+  React.useEffect(() => {
+    // Not for bookmarks: those are for the name.
+    if (meant !== null) replace(readPlace().app)
+  }, [meant, replace])
+
+  return { ...place, meant, open, replace }
 }
