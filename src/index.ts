@@ -1352,6 +1352,30 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
     return icon
   }
 
+  /** Tell an error page whether its app is back. `meantFor` is empty if it knows no app. */
+  function answerCheck(req: Request, res: Response, index: number, meantFor: string): void {
+    const appConfig = currentApps[index]
+    if (!appConfig || (meantFor && meantFor !== appIdentity(appConfig))) {
+      sendError(req, res, CHANGED_ANSWER)
+      return
+    }
+    void checkStatus().then((apps) => {
+      const status = apps.find((entry) => entry.index === index)
+      if (!status || currentApps[index] !== appConfig) {
+        // The plugin was restarted in the meantime. The next check will tell.
+        sendError(req, res, NOT_STARTED_ANSWER)
+        return
+      }
+      // An app without a start page is running, too. It may well have this page.
+      if (status.online || status.reason === 'no-page') {
+        res.writeHead(204, { 'Cache-Control': 'no-store' })
+        res.end()
+        return
+      }
+      sendError(req, res, unreachableAnswer(appConfig.name, status.id, status.reason))
+    })
+  }
+
   const plugin: Plugin = {
     id: PLUGIN_ID,
     name: PLUGIN_NAME,
@@ -1737,6 +1761,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             return
           }
           const idx = resolveAppIndex(appId, currentApps)
+          const meantFor = req.headers?.[APP_HEADER.toLowerCase()]
+          if (meantFor !== undefined && currentApps[idx]) {
+            answerCheck(req, res, idx, String(meantFor))
+            return
+          }
           const localPath = currentApps[idx]?.localPath
           if (localPath) {
             res.redirect(localPath)
@@ -1746,15 +1775,6 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           if (!pair) {
             sendError(req, res, unknownAppAnswer(appId))
             return
-          }
-          const meantFor = req.headers?.[APP_HEADER.toLowerCase()]
-          if (meantFor !== undefined) {
-            delete req.headers[APP_HEADER.toLowerCase()]
-            const appConfig = currentApps[idx]
-            if (!appConfig || meantFor !== appIdentity(appConfig)) {
-              sendError(req, res, CHANGED_ANSWER)
-              return
-            }
           }
           // Node has already answered this header. The proxy library skips its
           // hook for requests that have it, and with it all header changes and

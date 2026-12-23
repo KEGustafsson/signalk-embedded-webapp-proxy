@@ -20,6 +20,8 @@ export function useApps(openApp: string | null): {
   apps: AppInfo[]
   state: LoadState
   retry: () => void
+  /** Reads the list again, and leaves the known one on screen until then. */
+  refresh: () => void
   /** Resolves when the list is up to date after saving the settings. */
   reloadAfterRestart: () => Promise<void>
 } {
@@ -61,10 +63,12 @@ export function useApps(openApp: string | null): {
     }
   }, [openApp, attempt])
 
+  const refresh = React.useCallback(() => setAttempt((count) => count + 1), [])
+
   const retry = React.useCallback(() => {
     setState('loading')
-    setAttempt((count) => count + 1)
-  }, [])
+    refresh()
+  }, [refresh])
 
   const reloadAfterRestart = React.useCallback(async () => {
     for (let check = 1; ; check++) {
@@ -78,7 +82,7 @@ export function useApps(openApp: string | null): {
     }
   }, [])
 
-  return { apps, state, retry, reloadAfterRestart }
+  return { apps, state, retry, refresh, reloadAfterRestart }
 }
 
 /**

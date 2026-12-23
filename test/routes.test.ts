@@ -151,6 +151,14 @@ describe('routes', () => {
       expect(plugin.statusMessage!()).toBe('Proxying to: /@signalk/freeboard-sk/')
     })
 
+    it('is not opened by an error page of the app that was here before', async () => {
+      start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
+      const check = (id: string): Promise<globalThis.Response> =>
+        fetch(`${base}${PLUGIN}/proxy/0/`, { headers: { 'X-Embedded-Webapp-Proxy-App': id } })
+      expect((await check('old-id')).status).toBe(409)
+      expect((await check('')).status).toBe(204)
+    })
+
     it('is also reachable at its proxy address', async () => {
       start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
       const response = await fetch(`${base}${PLUGIN}/proxy/0/`, { redirect: 'manual' })

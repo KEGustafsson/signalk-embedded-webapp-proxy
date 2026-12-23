@@ -289,6 +289,29 @@ describe('when the settings are changed on another device', () => {
     expect(screen.getByTitle('Grafana')).toBe(frame)
   })
 
+  it('looks for changes before it offers to reload the open app', async () => {
+    await renderPanel(numbered(['Grafana', 'Portainer']))
+    fireEvent.click(tile('Grafana'))
+    await wait(0)
+    serve(numbered(['Portainer', 'Grafana']))
+    openMenu('Grafana')
+    await wait(0)
+    expect(screen.queryByText('Reload this app')).not.toBeInTheDocument()
+    expect(document.querySelector('iframe')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Grafana was closed')
+  })
+
+  it('forgets the chosen first app when another entry cannot be told apart from it', async () => {
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id of Grafana')
+    window.location.hash = `${START}?app=_1-${encodeURIComponent('id of Portainer')}`
+    const [grafana, portainer] = numbered(['Grafana', 'Portainer'])
+    await renderPanel([grafana!, portainer!])
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).not.toBeNull()
+    serve([grafana!, portainer!, { ...grafana!, index: 2 }])
+    await wait(60_000)
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBeNull()
+  })
+
   it('does not open another app in place of the chosen first one', async () => {
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer old-id')
     await renderPanel()
