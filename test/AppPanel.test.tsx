@@ -66,12 +66,12 @@ const openMenu = (app: string): void =>
   void fireEvent.click(screen.getByRole('button', { name: `More for ${app}` }))
 
 /** The browser's Back button. */
-async function goBack(): Promise<void> {
+async function goBack(steps = 1): Promise<void> {
   await act(async () => {
     const changed = new Promise((resolve) =>
       window.addEventListener('popstate', resolve, { once: true }),
     )
-    window.history.back()
+    window.history.go(-steps)
     await changed
     // Let the list of apps finish its first status request.
     await new Promise((resolve) => setTimeout(resolve))
@@ -794,22 +794,57 @@ describe('switching between apps', () => {
   })
 })
 
-it('does not open another app with the Back button that has got the name since', async () => {
+describe('the Back button, when another app has got the name since', () => {
   const [grafana, ...others] = APPS
-  await renderPanel()
-  fireEvent.click(tile('Grafana'))
-  switchTo('Portainer')
-  serve([{ ...grafana!, id: 'new', name: 'Other' }, ...others])
-  document.dispatchEvent(new Event('visibilitychange'))
-  await settle()
-  await goBack()
-  expect(screen.getByRole('status')).toHaveTextContent('The app was closed because it was')
-  expect(screen.queryByTitle('Other')).not.toBeInTheDocument()
-  // The user can open it, and Back leads to it from then on.
-  fireEvent.click(tile('Other'))
-  switchTo('Portainer')
-  await goBack()
-  expect(screen.getByTitle('Other')).toBeVisible()
+  const replaceGrafana = async (): Promise<void> => {
+    serve([{ ...grafana!, id: 'new', name: 'Other' }, ...others])
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+  }
+  const expectList = (): void => {
+    expect(screen.getByRole('status')).toHaveTextContent('The app was closed because it was')
+    expect(document.querySelector('iframe[title=Other]')).not.toBeInTheDocument()
+    expect(window.location.href).toBe(`http://localhost${addressOf()}`)
+  }
+
+  it('leads to the list and not to that app', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    switchTo('Portainer')
+    await replaceGrafana()
+    await goBack()
+    expectList()
+    // The user can open it, and Back leads to it from then on.
+    fireEvent.click(tile('Other'))
+    switchTo('Portainer')
+    await goBack()
+    expect(screen.getByTitle('Other')).toBeVisible()
+  })
+
+  it('also when that app is open and the user goes back several steps', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    switchTo('Portainer')
+    fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
+    await replaceGrafana()
+    fireEvent.click(tile('Other'))
+    expect(screen.getByTitle('Other')).toBeVisible()
+    await goBack(3)
+    expect(screen.getByRole('status')).toHaveTextContent('The app was closed because it was')
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+  })
+
+  it('also from another page of the admin UI', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    window.history.pushState(null, '', '#/dashboard')
+    cleanup()
+    serve([{ ...grafana!, id: 'new', name: 'Other' }, ...others])
+    await goBack()
+    render(<AppPanel />)
+    await settle()
+    expectList()
+  })
 })
 
 it('needs no extra Back step after tapping the open app again', async () => {

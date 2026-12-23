@@ -63,14 +63,23 @@ function openedBefore(): string | null {
   return (window.history.state as Record<string, string> | null)?.[OPENED] ?? null
 }
 
+/** The user has been on another page of the admin UI. Not after a reload: that is by name. */
+let isBack = false
+
 export function useNavigation(): Navigation {
   // In one state: older versions of React draw the panel after each change.
-  const [place, setPlace] = React.useState(() => ({ current: readApp(), meant: read(MEANT) }))
+  const [place, setPlace] = React.useState(() => ({
+    current: readApp(),
+    meant: read(MEANT) ?? (isBack ? openedBefore() : null),
+  }))
 
   React.useEffect(() => {
     const update = (): void => setPlace({ current: readApp(), meant: openedBefore() })
     window.addEventListener('popstate', update)
-    return () => window.removeEventListener('popstate', update)
+    return () => {
+      isBack = true
+      window.removeEventListener('popstate', update)
+    }
   }, [])
 
   const open = React.useCallback((key: string | null) => {

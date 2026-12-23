@@ -91,7 +91,7 @@ export function useOpenApp(
   const [opened, setOpened] = React.useState<AppInfo | null>(null)
   const found = apps.find((app) => appKey(app) === key)
   let expected = opened !== null && appKey(opened) === key ? opened : null
-  if (expected === null && key !== null && meant !== null) {
+  if (key !== null && meant !== null && expected?.id !== meant) {
     expected = { index: -1, id: meant, addressId: '', name: 'The app', appPath: key }
   }
   const isGone = isReady && expected !== null && found?.id !== expected.id
