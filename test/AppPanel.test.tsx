@@ -356,6 +356,12 @@ describe('what is shown first', () => {
     expect(screen.getByTitle('Portainer')).toBeInTheDocument()
   })
 
+  it('opens the chosen first app also after a change of the order', async () => {
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
+    await renderPanel([APPS[2]!, APPS[0]!].map((app, index) => ({ ...app, index })))
+    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/proxy/0/`)
+  })
+
   it('works when the browser blocks storage', async () => {
     jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked')
@@ -443,7 +449,7 @@ describe('an open app', () => {
     expect(allowed).toEqual(
       expect.arrayContaining(['allow-same-origin', 'allow-modals', 'allow-downloads']),
     )
-    expect(allowed.some((token) => token.startsWith('allow-top-navigation'))).toBe(false)
+    expect(allowed.some((token) => /top-navigation|escape-sandbox/.test(token))).toBe(false)
     expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
   })
 
