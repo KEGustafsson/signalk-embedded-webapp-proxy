@@ -20,7 +20,11 @@ export function useStatus(apps: AppInfo[], active: boolean): Map<string, AppStat
       if (document.hidden) return
       fetchStatus(latestApps.current, controller.signal).then(
         (list) => setStatus(new Map(list.map((entry) => [statusKey(entry), entry]))),
-        () => undefined, // Keep the last known status. The next round may work.
+        () => {
+          // Nobody knows, for example while the plugin is stopped. The next
+          // round may work.
+          if (!controller.signal.aborted) setStatus(new Map())
+        },
       )
     }
     update()

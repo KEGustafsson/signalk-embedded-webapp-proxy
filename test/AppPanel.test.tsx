@@ -30,7 +30,7 @@ const APPS: AppInfo[] = [
   { index: 3, id: 'id3', name: 'Freeboard', appPath: 'freeboard' },
 ].map(asIs)
 
-let status: AppStatus[]
+let status: AppStatus[] | null
 let appsAnswer: () => Promise<unknown>
 
 const json = (body: unknown): Promise<unknown> =>
@@ -84,7 +84,11 @@ beforeEach(() => {
   goTo(addressOf())
   window.localStorage.clear()
   global.fetch = jest.fn((url: string) =>
-    url === `${PLUGIN}/apps` ? appsAnswer() : json(status),
+    url === `${PLUGIN}/apps`
+      ? appsAnswer()
+      : status
+        ? json(status)
+        : Promise.resolve({ ok: false, status: 503 }),
   ) as unknown as typeof fetch
 })
 
@@ -161,6 +165,10 @@ describe('the list of apps', () => {
       status = [{ index: 0, id: 'id0', online: true }]
       await act(() => jest.advanceTimersByTimeAsync(15_000))
       expect(tile('Grafana')).toHaveTextContent('Ready')
+      // While the plugin is stopped, nobody knows.
+      status = null
+      await act(() => jest.advanceTimersByTimeAsync(15_000))
+      expect(tile('Grafana')).toHaveTextContent('Checking')
     } finally {
       jest.useRealTimers()
     }

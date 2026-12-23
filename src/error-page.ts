@@ -197,7 +197,7 @@ const PAGE_STYLE = `
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;
 font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f4f7fb;color:#1b2733}
-main{width:100%;max-width:480px}
+main{width:100%;max-width:480px;overflow-wrap:anywhere}
 h1{font-size:22px;line-height:1.3;margin:0 0 8px}
 p{margin:0 0 16px}
 ul{margin:0 0 24px;padding-left:20px}
