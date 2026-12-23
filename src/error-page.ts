@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import type { IncomingMessage, ServerResponse } from 'http'
 import { FAILURE_TEXT, type FailureReason } from './shared/failure'
 
@@ -10,6 +10,9 @@ import { FAILURE_TEXT, type FailureReason } from './shared/failure'
  * It asks relative to where the browser sees the app. That is right behind
  * another web server, and when this Signal K server is itself an app of another
  * one. And should another app get the question, it does no harm there.
+ *
+ * When only one app of another Signal K server is set up here, both servers have
+ * this address for it. So the page also says for which place it was made.
  */
 export const CHECK_PATH = '__ewp-check__'
 
@@ -23,11 +26,35 @@ export interface Check {
   again: boolean
 }
 
-/** Read a check from the part of the address that follows the app. */
-export function readCheck(url: string | undefined): Check | undefined {
-  const [path, query] = (url ?? '').split('?', 2)
-  if (path !== `/${CHECK_PATH}`) return undefined
-  const values = new URLSearchParams(query)
+type RoutedRequest = IncomingMessage & { originalUrl?: string }
+
+/** Where the app of a request is. */
+function locate(req: RoutedRequest): { key: string; start: string; rest: string } | undefined {
+  const found = /^(\/[^?#]*?\/(?:proxy|open\/[^/?#]+)\/([^/?#]+))([^?#]*)/.exec(
+    req.originalUrl ?? '',
+  )
+  if (!found) return undefined
+  const [, app, place, rest] = found as unknown as [string, string, string, string]
+  const depth = rest.split('/').length - 1
+  return {
+    /** The place, as this server sees it. */
+    key: createHash('sha256')
+      .update(`${req.headers?.host ?? ''}${app}`)
+      .digest('hex')
+      .slice(0, 12),
+    /** The start page of the app, relative to the address of the request. */
+    start: depth === 0 ? `${place}/` : `./${'../'.repeat(depth - 1)}`,
+    /** What the app gets of the address. */
+    rest,
+  }
+}
+
+/** Read a check, if this is one, and if it is about the app at this place. */
+export function readCheck(req: RoutedRequest): Check | undefined {
+  const place = locate(req)
+  if (place?.rest !== `/${CHECK_PATH}`) return undefined
+  const values = new URLSearchParams(req.originalUrl?.split('?', 2)[1])
+  if (values.get('at') !== place.key) return undefined
   return { app: values.get('app') ?? '', again: values.has('again') }
 }
 
@@ -180,6 +207,9 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // its start page would otherwise have to begin again after each check. If it is
 // a download, the page stays.
 //
+// Each check has another address (time). An app can have a service worker, which
+// would give the same answer again.
+//
 // The page stays with its app. While the plugin restarts it waits, and when its
 // address leads to another app or none, it stops.
 //
@@ -211,7 +241,7 @@ return r.json().catch(function(){if(clicked&&r.ok)return{ready:true};throw 0})}
 function check(clicked){
 if(!address){go();return Promise.resolve()}
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
-return fetch(address+'?app='+encodeURIComponent(app)+(clicked?'&again':''),{cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
+return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
 r=response;return read(r,clicked)}).then(function(answer){
 if(over||opening&&!clicked)return;
 var now=answer.reason,login=r.status===401||r.status===403;
@@ -236,22 +266,14 @@ running=true;check(false).then(function(){running=false})},5000);
 
 const OPENS_ITSELF = ' data-opens-itself'
 
-/** The start page of the app, relative to the address of the request. */
-function startPage(req: IncomingMessage & { originalUrl?: string }): string | undefined {
-  const found = /^\/[^?#]*?\/(?:proxy|open\/[^/?#]+)\/([^/?#]+)([^?#]*)/.exec(req.originalUrl ?? '')
-  if (!found) return undefined
-  const depth = found[2]!.split('/').length - 1
-  return depth === 0 ? `${found[1]!}/` : `./${'../'.repeat(depth - 1)}`
-}
-
 /**
  * How the page may be opened again. After a form could not be sent, only from
  * the start page of the app: loading the page again would send the form twice.
  */
-function wayBack(req: IncomingMessage, answer: ErrorAnswer): string {
+function wayBack(req: RoutedRequest, answer: ErrorAnswer): string {
   if (req.method === 'GET') return answer.opensItself ? OPENS_ITSELF : ''
-  const start = startPage(req)
-  return start === undefined ? '' : ` data-start="${escapeHtml(start)}"`
+  const place = locate(req)
+  return place ? ` data-start="${escapeHtml(place.start)}"` : ''
 }
 
 /** What the page does while it is open. */
@@ -266,11 +288,14 @@ function outlook(answer: ErrorAnswer, back: string): string {
 
 function renderPage(
   answer: ErrorAnswer,
-  start: string | undefined,
+  place: ReturnType<typeof locate>,
   nonce: string,
   back: string,
 ): string {
-  const check = start === undefined ? '' : ` data-check="${escapeHtml(start + CHECK_PATH)}"`
+  const address =
+    place &&
+    `${place.start}${CHECK_PATH}?at=${place.key}&app=${encodeURIComponent(answer.appId ?? '')}`
+  const check = address ? ` data-check="${escapeHtml(address)}"` : ''
   const advice = answer.advice.map((line) => `<li>${escapeHtml(line)}</li>`).join('')
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
@@ -297,5 +322,5 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
   })
-  res.end(renderPage(answer, startPage(req), nonce, wayBack(req, answer)))
+  res.end(renderPage(answer, locate(req), nonce, wayBack(req, answer)))
 }

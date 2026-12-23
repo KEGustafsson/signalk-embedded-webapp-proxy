@@ -180,11 +180,19 @@ describe('routes', () => {
     })
 
     it('is not opened by an error page of the app that was here before', async () => {
+      start({ name: 'NAS', url: 'http://127.0.0.1:1' })
+      const address = `${base}${PLUGIN}/proxy/0/login`
+      const headers = { accept: 'text/html', 'sec-fetch-dest': 'iframe' }
+      const page = await (await fetch(address, { headers })).text()
+      const asked = / data-check="([^"]*)"/.exec(page)![1]!.replaceAll('&#38;', '&')
+      const check = async (question: string): Promise<unknown> =>
+        (await fetch(new URL(question, address))).json()
+      await expect(check(asked)).resolves.toMatchObject({ reason: 'refused' })
+
       start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
-      const check = (id: string): Promise<globalThis.Response> =>
-        fetch(`${base}${PLUGIN}/proxy/0/__ewp-check__?app=${id}`)
-      expect((await check('old-id')).status).toBe(409)
-      await expect((await check('')).json()).resolves.toEqual({ ready: true })
+      await expect(check(asked)).resolves.toMatchObject({ reason: 'changed' })
+      // A page that does not know its app.
+      await expect(check(asked.replace(/app=\w+/, 'app='))).resolves.toEqual({ ready: true })
     })
 
     it('is found by its identity', async () => {

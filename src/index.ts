@@ -1899,7 +1899,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         }
         const { id, place } = req.params
         const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
-        answerCheck(req, res, index, readCheck(req.url.slice(req.url.indexOf(`/${CHECK_PATH}`)))!)
+        answerCheck(req, res, index, readCheck(req) ?? { app: '', again: false })
       })
 
       // Where the panel opens an app. The address names the app itself, not its
@@ -1952,7 +1952,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             sendError(req, res, { ...NOT_STARTED_ANSWER, ...meant })
             return
           }
-          const check = readCheck(req.url)
+          const check = readCheck(req)
           if (check && currentApps[idx]) {
             // "Try again" after the page has said that this is another app now.
             // The user wants that one from now on.
