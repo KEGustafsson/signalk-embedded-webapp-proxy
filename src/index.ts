@@ -1679,7 +1679,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 // Browsers send it even when another site leads here, except
                 // with a form. And if the page has taken so long that its place
                 // belongs to another app now, it is not bound.
-                if (proxyRes.headers[PAGE_MARK] && (req.method === 'GET' || isFromHere(req))) {
+                const isErrorPage = proxyRes.headers[PAGE_MARK] !== undefined
+                if (isErrorPage && (req.method === 'GET' || isFromHere(req))) {
                   const place = firstHeaderValue((req as Request).params['appId'])
                   if (proxies[resolveAppIndex(place, currentApps)]?.appId === appId) {
                     proxyRes.headers['set-cookie'] = [
@@ -1694,7 +1695,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 // proxied app keeps its own XSS containment). Everything else
                 // streams straight through. rewriteHtmlResponse fails safe
                 // (502/503 or a pass-through) on decode/size/charset issues.
-                if (enableRewrite && ct.includes('text/html')) {
+                // An error page has no such addresses. It passes right away, so
+                // that its binding does not arrive after a newer one.
+                if (enableRewrite && !isErrorPage && ct.includes('text/html')) {
                   rewriteHtmlResponse(proxyRes, res, {
                     rewriteScript,
                     proxyPathPrefix,
@@ -1709,6 +1712,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 }
 
                 streamThrough(proxyRes, res)
+                if (isErrorPage) res.flushHeaders()
               },
               error(err: Error, req: IncomingMessage, res: ServerResponse | Socket): void {
                 logProblem(err.message)
@@ -2013,10 +2017,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             }
             // The check of another server must not get to an app that may have
             // taken its place. Its page is bound, unless the browser takes no
-            // cookies. Then the page opens after a click, but not by itself.
+            // cookies. Then the page opens only when the user says so.
             const isAstray = bound.length === 0 && readForeignCheck(req) !== undefined
             if (isAstray || isBoundToAnother) {
-              sendError(req, res, changedAnswer(appConfig.name, id))
+              sendError(req, res, {
+                ...changedAnswer(appConfig.name, id),
+                ...(isAstray ? { next: appConfig.name } : {}),
+              })
               return
             }
           }

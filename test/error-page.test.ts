@@ -216,7 +216,12 @@ describe('the script of the error page', () => {
       return Promise.resolve(answers.shift()).then((answer) => {
         if (answer instanceof Error) throw answer
         const isElsewhere = answer === 'redirect'
-        const reason = isElsewhere ? undefined : String(answer ?? 'ready').replace('other: ', '')
+        const next = /^next: (.*)/.exec(String(answer))?.[1]
+        const reason = isElsewhere
+          ? undefined
+          : next
+            ? 'changed'
+            : String(answer ?? 'ready').replace('other: ', '')
         const statuses: Record<string, number> = { ready: 200, changed: 409, 'unknown-app': 404 }
         const status = typeof answer === 'number' ? answer : reason ? (statuses[reason] ?? 502) : 0
         const read = (): Promise<unknown> =>
@@ -224,7 +229,8 @@ describe('the script of the error page', () => {
             ? Promise.reject(new SyntaxError('not JSON'))
             : Promise.resolve({
                 ...(answer ? { reason } : { ready: true }),
-                proof: answer?.startsWith('other: ') ? undefined : 'proof',
+                proof: /^(other|next): /.test(answer ?? '') ? undefined : 'proof',
+                next,
               })
         return {
           type: isElsewhere ? 'opaqueredirect' : 'basic',
@@ -411,6 +417,28 @@ describe('the script of the error page', () => {
     click()
     await settle()
     expect(state.textContent).toBe('Signal K does not answer.')
+    expect(reload).not.toHaveBeenCalled()
+    click()
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the app before it opens another one', async () => {
+    open('refused', 'id-1')
+    const text = 'Select \u201cTry again\u201d to see whether the app is back.'
+    const named = (name: string): string =>
+      `\u201c${name}\u201d is at this address now. Select the button again to open it.`
+    answers = ['next: Pi', 'next: Pi', 'next: Pi', 'next: <b>', 'next: <b>']
+    await tick()
+    expect(state.textContent).toBe(text)
+    click()
+    await settle()
+    expect(state.textContent).toBe(named('Pi'))
+    await tick() // does not take it away
+    expect(state.textContent).toBe(named('Pi'))
+    click() // It is another one by now.
+    await settle()
+    expect(state.textContent).toBe(named('<b>'))
     expect(reload).not.toHaveBeenCalled()
     click()
     await settle()
