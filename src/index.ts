@@ -9,6 +9,7 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   CHANGED_ANSWER,
   changedAnswer,
+  isForeignCheck,
   CHECK_PATH,
   NOT_STARTED_ANSWER,
   readCheck,
@@ -502,6 +503,17 @@ function placesOf(written: string, appConfig: AppConfig | null | undefined): str
   const name = appConfig?.appPath
   return name && name !== place ? [place, name] : [place]
 }
+
+/** What an error page needs of an answer to its check: whether to log in, and the text. */
+const CHECK_HEADERS = new Set([
+  'content-type',
+  'content-length',
+  'content-encoding',
+  'transfer-encoding',
+  'cache-control',
+  'location',
+  'www-authenticate',
+])
 
 /** Whether a page is opened from Signal K or by the user, and not from another site. */
 function isFromHere(req: IncomingMessage): boolean {
@@ -1629,6 +1641,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
               proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
+                // Nobody has asked for this one, and it may be another app that
+                // answers now. It must not change anything in the browser.
+                if (isForeignCheck(req)) {
+                  for (const name of Object.keys(proxyRes.headers)) {
+                    if (!CHECK_HEADERS.has(name)) delete proxyRes.headers[name]
+                  }
+                }
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {

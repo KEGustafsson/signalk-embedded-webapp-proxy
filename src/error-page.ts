@@ -72,6 +72,12 @@ export function readCheck(req: RoutedRequest): Check | undefined {
   }
 }
 
+/** Whether an app gets a check of another server, for which this is just a request. */
+export function isForeignCheck(req: RoutedRequest): boolean {
+  const path = (req.originalUrl ?? '').split('?', 1)[0]!
+  return req.method === 'GET' && path.endsWith(`/${CHECK_PATH}`)
+}
+
 /** The app is back, or, after "Try again", still the same. */
 export function sendReady(req: IncomingMessage, res: ServerResponse): void {
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -250,7 +256,7 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // app, because loading this page again would send the form once more.
 //
 // Only an answer of the plugin that made the page (proof) lets something happen
-// by itself. Others come from Signal K, when the login has expired, from a web
+// by itself, or stops the checks. Others come from Signal K, when the login has expired, from a web
 // server in front of it, or from another app that is at the address now. A
 // redirect often leads to a login page, which only the browser itself can open.
 const PAGE_SCRIPT = `
@@ -281,13 +287,14 @@ return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{method:clicked&&
 r=response;return read(r,clicked)}).then(function(answer){
 if(over||opening&&!clicked)return;
 var now=answer.reason,login=r.status===401||r.status===403;
-if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
+var ours=answer.proof===proof;
+if(ours&&(now==='changed'||app&&now==='unknown-app')){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
-else if(app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
+else if(ours&&app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
 else if(clicked){if(now||r.ok||login||r.type==='opaqueredirect')go();else throw 0}
 else if(r.type==='opaqueredirect')say('You may have to log in again. Select \\u201cTry again\\u201d to go on.');
-else if(answer.proof!==proof)throw 0;
+else if(!ours)throw 0;
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
 else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();

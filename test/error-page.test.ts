@@ -377,11 +377,21 @@ describe('the script of the error page', () => {
   it('takes only the plugin at its word', async () => {
     // Another app is at the address now, or a web server in front answers.
     open('refused', 'id-1')
-    answers = [200, 404, 'other: ready', 'other: timeout']
+    answers = [
+      200,
+      404,
+      'other: ready',
+      'other: timeout',
+      'other: changed',
+      'other: unknown-app',
+      'other: not-started',
+    ]
     while (answers.length > 0) {
       await tick()
       expect(state.textContent).toBe('Signal K does not answer.')
     }
+    // The user can still try again.
+    expect(marks).toEqual([])
     // It can be a login page, which only the browser itself can open. Or not.
     answers = ['redirect', 'redirect']
     await tick()
