@@ -9,7 +9,6 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   APP_HEADER,
   ERROR_HEADER,
-  isPageLoad,
   CHANGED_ANSWER,
   NOT_STARTED_ANSWER,
   sendError,
@@ -451,27 +450,38 @@ function stripInvalidHeaders(req: IncomingMessage): void {
   }
 }
 
-// Set when the panel opens an app: which app the pages at this address belong
-// to. The check that `/open` makes then also holds for the next request, and for
-// everything that a page sends later, when its address can have been given to
-// another app. An address that was opened without the panel has no such cookie.
-const APP_COOKIE = 'ewp-app'
+/**
+ * Name of the cookie that is set when the panel opens an app: it says which app
+ * the pages at this address belong to. The check that `/open` makes then also
+ * holds for the next request, and for what a page sends later, when its address
+ * can have been given to another app. An address that was opened without the
+ * panel has no such cookie.
+ *
+ * Browsers share cookies between all ports of a host, and an embedded app can be
+ * a Signal K server with this plugin, too. Each one has a name of its own.
+ */
+function appCookieName(req: IncomingMessage): string {
+  const host = firstHeaderValue(req.headers?.host)
+  return `ewp-app-${createHash('sha256').update(host).digest('hex').slice(0, 8)}`
+}
 
-function appCookie(place: string, id: string): string {
+function appCookie(req: IncomingMessage, place: string, id: string): string {
   const path = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${place}/`
-  return `${APP_COOKIE}=${id}; Path=${path}; HttpOnly; SameSite=Lax${id ? '' : '; Max-Age=0'}`
+  return `${appCookieName(req)}=${id}; Path=${path}; HttpOnly; SameSite=Lax`
 }
 
 /** Read which app a request is meant for. The app itself does not get this cookie. */
 function takeAppCookie(req: IncomingMessage): string | undefined {
+  if (!req.headers?.cookie) return undefined
+  const ours = appCookieName(req)
   let id: string | undefined
-  const others = req.headers?.cookie?.split(';').filter((pair) => {
+  const others = req.headers.cookie.split(';').filter((pair) => {
     const [name, value] = pair.split('=', 2)
-    if (name!.trim() !== APP_COOKIE || value === undefined) return true
+    if (name!.trim() !== ours || value === undefined) return true
     id ??= value.trim()
     return false
   })
-  if (id === undefined || !others) return undefined
+  if (id === undefined) return undefined
   const rest = others.join(';').trim()
   if (rest) req.headers.cookie = rest
   else delete req.headers.cookie
@@ -653,10 +663,18 @@ function skipRepeats(log: (message: string) => void): (message: string) => void 
  * example with a certificate that is no longer trusted, then have to go.
  */
 function appIdentity(appConfig: AppConfig): string {
-  const { localPath, startPage, allowSelfSigned, rewritePaths, timeout } = appConfig
-  const address = `${buildTarget(appConfig)}/${startPage}`
-  const identity = localPath || [address, allowSelfSigned, rewritePaths, timeout].join(' ')
-  return createHash('sha256').update(identity).digest('hex').slice(0, 12)
+  const { localPath, allowSelfSigned, rewritePaths, timeout } = appConfig
+  const address = pageAddress(appConfig)
+  return shortHash(localPath || [address, allowSelfSigned, rewritePaths, timeout].join(' '))
+}
+
+/** Where an app leads to, however it is reached. */
+function pageAddress(appConfig: AppConfig): string {
+  return appConfig.localPath || `${buildTarget(appConfig)}/${appConfig.startPage}`
+}
+
+function shortHash(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 12)
 }
 
 /**
@@ -1681,13 +1699,22 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         // already inside this handler to resolve against the wrong arrays.
         const handlerApps = nextApps
         const handlerProxies = nextProxies
-        upgradeHandler = (req: IncomingMessage, socket: Socket, head: Buffer): void => {
+        const handler = (req: IncomingMessage, socket: Socket, head: Buffer): void => {
           const prefix = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/`
           if (!req.url?.startsWith(prefix)) return // not our path — ignore
           // URL matched our prefix; any failure from here closes the socket with 404.
           const reject404 = (): void => {
+            // Another listener that could not be removed has done it already.
+            if (socket.writableEnded) return
             socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
             socket.end()
+          }
+          // Older servers move the listeners from the time before their own
+          // start. Those cannot be removed any more, and know only old settings.
+          if (upgradeHandler && upgradeHandler !== handler) return
+          if (!upgradeHandler) {
+            reject404()
+            return
           }
           const rest = req.url.substring(prefix.length) // e.g. "portainer/api/websocket/exec?token=x"
           const queryIdx = rest.indexOf('?')
@@ -1727,7 +1754,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           req.url = targetPath + queryString
           proxyUpgrade.call(targetProxy, req, socket, head)
         }
-        pluginHttpServer.on('upgrade', upgradeHandler)
+        upgradeHandler = handler
+        pluginHttpServer.on('upgrade', handler)
       } else if (!pluginHttpServer && nextProxies.some((p) => p != null)) {
         // SignalK didn't expose the HTTP server, so upgrades can't be
         // intercepted. HTTP proxying still works; warn so WebSocket-dependent
@@ -1781,6 +1809,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 {
                   index: i,
                   id: appIdentity(a),
+                  // For what browsers remember about an app. That should not be
+                  // lost when only the way it is reached changes.
+                  addressId: shortHash(pageAddress(a)),
                   name: a.name,
                   ...(a.appPath ? { appPath: a.appPath } : {}),
                   ...(a.localPath ? { localPath: a.localPath } : {}),
@@ -1867,7 +1898,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         const { localPath, startPage } = appConfig
         res.writeHead(302, {
           Location: localPath || `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/${startPage}`,
-          ...(localPath ? {} : { 'Set-Cookie': appCookie(at, appIdentity(appConfig)) }),
+          ...(localPath ? {} : { 'Set-Cookie': appCookie(req, at, appIdentity(appConfig)) }),
           'Cache-Control': 'no-store',
         })
         res.end()
@@ -1890,14 +1921,18 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           const idx = resolveAppIndex(appId, currentApps)
           const meantFor = req.headers?.[APP_HEADER.toLowerCase()]
           if (meantFor !== undefined && currentApps[idx]) {
+            // "Try again" where it is not known which app was meant, or where it
+            // is another one now. The user wants what is here from now on.
+            if (req.method === 'HEAD' && !meantFor) {
+              const id = appIdentity(currentApps[idx])
+              res.setHeader('Set-Cookie', appCookie(req, appId, id))
+            }
             answerCheck(req, res, idx, String(meantFor))
             return
           }
           const appConfig = currentApps[idx]
           const boundTo = takeAppCookie(req)
           if (boundTo !== undefined && appConfig && boundTo !== appIdentity(appConfig)) {
-            // The user has been told now. If they want this app, they can have it.
-            if (isPageLoad(req)) res.setHeader('Set-Cookie', appCookie(appId, ''))
             sendError(req, res, CHANGED_ANSWER)
             return
           }

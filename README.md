@@ -106,11 +106,11 @@ While an app is open, a bar above it lets you:
 
 **Night colours** follow Signal K: they turn on when `environment.mode` is `night`. You can also switch them yourself, in the list of apps or in the **⋮** menu. Your choice lasts until Signal K comes to the same, for example until it is dark, and then they follow it again. They apply to the panel, not to the apps in it.
 
-If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return, it shows that app again.
+If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return with the Back button, it shows that app again.
 
 If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers. Only where opening the page a second time could do harm, for example in the middle of a login, it says that the app is ready and leaves the rest to you.
 
-When the settings are changed on another device, the panel shows the new list within a minute, and closes apps that were removed or replaced. It does not open a replacement by itself, and pages of the old app that are still open cannot reach the new one.
+When the settings are changed on another device, the panel shows the new list within a minute, and closes apps that were removed or replaced. It does not open a replacement by itself, and pages of the old app that are still open cannot reach the new one until you open that in the same browser.
 
 ## Proxy URL structure
 
@@ -150,7 +150,7 @@ GET /plugins/signalk-embedded-webapp-proxy/status
 ]
 ```
 
-`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`. `id` is also part of the list of apps. It changes when the address of the app or the way it is reached is changed in the settings.
+`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`. `id` is also part of the list of apps. It changes when the address of the app or the way it is reached is changed in the settings. `addressId`, in the list of apps, changes only with the address.
 
 ## Application-specific setup notes
 

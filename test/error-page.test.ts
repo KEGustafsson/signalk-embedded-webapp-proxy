@@ -27,6 +27,9 @@ describe('isPageLoad', () => {
     expect(isPageLoad(request(PAGE))).toBe(true)
     expect(isPageLoad(request({ ...HTML, 'sec-fetch-dest': 'iframe' }))).toBe(true)
     expect(isPageLoad(request(PAGE, 'POST'))).toBe(true) // a form
+    // Through the service worker of an app.
+    const viaWorker = { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'navigate' }
+    expect(isPageLoad(request({ ...HTML, ...viaWorker }))).toBe(true)
   })
 
   it('is false for background requests, even if they accept HTML', () => {

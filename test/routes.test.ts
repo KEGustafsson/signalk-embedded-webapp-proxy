@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import type { Plugin, ServerAPI } from '@signalk/server-api'
 import express from 'express'
 import * as http from 'http'
@@ -163,6 +164,7 @@ describe('routes', () => {
         {
           index: 0,
           id: expect.any(String) as string,
+          addressId: expect.any(String) as string,
           name: 'Freeboard',
           localPath: '/@signalk/freeboard-sk/',
           icon: '/@signalk/freeboard-sk/i.png',
@@ -189,7 +191,8 @@ describe('routes', () => {
       expect((await open(id)).headers.get('location')).toBe('/@signalk/freeboard-sk/')
       expect((await open(id)).headers.get('set-cookie')).toBeNull()
       // Nor does it get requests of pages that belong to the app before it.
-      const old = { redirect: 'manual' as const, headers: { cookie: 'ewp-app=old' } }
+      const host = createHash('sha256').update(new URL(base).host).digest('hex').slice(0, 8)
+      const old = { redirect: 'manual' as const, headers: { cookie: `ewp-app-${host}=old` } }
       expect((await fetch(`${base}${PLUGIN}/proxy/0/`, old)).status).toBe(409)
       expect((await open('old-id')).status).toBe(409)
     })
