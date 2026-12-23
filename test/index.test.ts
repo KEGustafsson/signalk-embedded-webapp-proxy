@@ -1306,13 +1306,15 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           // Browsers do not say it on a local network without https.
           [undefined, 'http://boat:3000/admin/?app=grafana', true],
           [undefined, 'http://outer:3000/admin/', true], // as an app of another server
+          [undefined, 'http://boat.local/admin/', true], // behind two web servers
           [undefined, 'http://boat:3001/admin/', false],
           [undefined, 'http://other/?http://boat:3000/', false],
+          [undefined, 'http://', false],
           [undefined, undefined, false],
         ])('only when Signal K or the user leads there (%s, %s)', (site, referer, isBound) => {
           const headers = {
             host: 'boat:3000',
-            'x-forwarded-host': 'outer:3000',
+            'x-forwarded-host': 'boat.local, outer:3000',
             'sec-fetch-site': site,
             referer,
           }
@@ -2289,20 +2291,23 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       it('logs a repeating problem once a minute, not once per request', () => {
         const now = jest.spyOn(Date, 'now').mockReturnValue(0)
-        for (let i = 0; i < 5; i++) pageFor(pageLoad, refused)
-        expect(mockError).toHaveBeenCalledTimes(1)
-        pageFor(pageLoad, new Error('something else'))
-        expect(mockError).toHaveBeenCalledTimes(2)
-        pageFor(pageLoad, refused) // in turns with the other one
-        expect(mockError).toHaveBeenCalledTimes(2)
-        now.mockReturnValue(60_000)
-        pageFor(pageLoad, new Error('something else'))
-        expect(mockError).toHaveBeenCalledTimes(3)
-        for (let i = 0; i < 30; i++) pageFor(pageLoad, new Error(`error ${i}`))
-        expect(mockError).toHaveBeenCalledTimes(33)
-        pageFor(pageLoad, new Error('error 29'))
-        expect(mockError).toHaveBeenCalledTimes(33)
-        now.mockRestore()
+        try {
+          for (let i = 0; i < 5; i++) pageFor(pageLoad, refused)
+          expect(mockError).toHaveBeenCalledTimes(1)
+          pageFor(pageLoad, new Error('something else'))
+          expect(mockError).toHaveBeenCalledTimes(2)
+          pageFor(pageLoad, refused) // in turns with the other one
+          expect(mockError).toHaveBeenCalledTimes(2)
+          now.mockReturnValue(60_000)
+          pageFor(pageLoad, new Error('something else'))
+          expect(mockError).toHaveBeenCalledTimes(3)
+          for (let i = 0; i < 30; i++) pageFor(pageLoad, new Error(`error ${i}`))
+          expect(mockError).toHaveBeenCalledTimes(33)
+          pageFor(pageLoad, new Error('error 29'))
+          expect(mockError).toHaveBeenCalledTimes(33)
+        } finally {
+          now.mockRestore()
+        }
       })
 
       it('gives up on a device that does not accept the connection', () => {
