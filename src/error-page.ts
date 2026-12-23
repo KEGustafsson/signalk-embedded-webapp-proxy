@@ -24,6 +24,12 @@ export interface Check {
    * runs or not, so it only matters which app is at the address.
    */
   again: boolean
+  /**
+   * The user wants the app that the page has named, instead of the one before.
+   * Only this changes something, for all pages of this browser. So it is a POST,
+   * and all other checks are not.
+   */
+  accepts: boolean
 }
 
 type RoutedRequest = IncomingMessage & { originalUrl?: string }
@@ -55,7 +61,11 @@ export function readCheck(req: RoutedRequest): Check | undefined {
   if (place?.rest !== `/${CHECK_PATH}`) return undefined
   const values = new URLSearchParams(req.originalUrl?.split('?', 2)[1])
   if (values.get('at') !== place.key) return undefined
-  return { app: values.get('app') ?? '', again: values.has('again') }
+  return {
+    app: values.get('app') ?? '',
+    again: values.has('again'),
+    accepts: req.method === 'POST',
+  }
 }
 
 /** The app is back, or, after "Try again", still the same. */
@@ -262,7 +272,7 @@ return r.json().catch(function(){if(clicked&&r.ok)return{ready:true};throw 0})}
 function check(clicked){
 if(!address){go();return Promise.resolve()}
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
-return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
+return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{method:clicked&&app&&code==='changed'?'POST':'GET',cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
 r=response;return read(r,clicked)}).then(function(answer){
 if(over||opening&&!clicked)return;
 var now=answer.reason,login=r.status===401||r.status===403;

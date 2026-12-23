@@ -18,7 +18,7 @@ import { Divider } from './Divider'
 import { useFullScreen, useMedia, usePanelHeight } from './layout'
 import { readPlace, SETUP, useNavigation } from './navigation'
 import { useNight } from './night'
-import { readFirstApp, readShare, saveFirstApp, saveShare } from './preferences'
+import { readFirstApp, readShare, saveFirstApp, saveShare, UNCLEAR } from './preferences'
 import { Setup } from './Setup'
 import { useStatus } from './status'
 import { STYLES } from './styles'
@@ -79,19 +79,18 @@ const AppPanel: React.FC = () => {
   }, [])
 
   const opensFirst = (app: AppInfo): boolean => appIdentity(app) === firstApp
-  const saveFirst = (app: AppInfo | null): void => {
-    const next = app && appIdentity(app)
+  const saveFirst = (next: string | null): void => {
     setFirstApp(next)
     saveFirstApp(next)
   }
 
   React.useEffect(() => {
-    // Entries that are the same cannot be told apart. Forget the choice, or it
-    // would move to the other one when the chosen one is removed.
+    // Entries that are the same cannot be told apart. The user has to choose
+    // again, or the choice would move to the other one when this one is removed.
     if (apps.filter(opensFirst).length < 2) return
     const stored = readFirstApp()
     // Another tab can have chosen something else in the meantime.
-    if (stored === firstApp) saveFirst(null)
+    if (stored === firstApp) saveFirst(UNCLEAR)
     else setFirstApp(stored)
   }, [apps, firstApp])
 
@@ -350,7 +349,7 @@ const AppPanel: React.FC = () => {
           onToggleFullScreen={fullScreen.toggle}
           onToggleOpensFirst={
             canOpenFirst(current)
-              ? () => saveFirst(opensFirst(current) ? null : current)
+              ? () => saveFirst(opensFirst(current) ? null : appIdentity(current))
               : undefined
           }
         />

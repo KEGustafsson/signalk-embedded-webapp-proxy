@@ -179,6 +179,32 @@ describe('the list of apps', () => {
     }
   })
 
+  it('does not let an old request for the status win', async () => {
+    jest.useFakeTimers()
+    try {
+      const rounds: { resolve: (answer: unknown) => void; reject: () => void }[] = []
+      const answerOthers = global.fetch
+      global.fetch = jest.fn((url: string) =>
+        url.endsWith('/status')
+          ? new Promise((resolve, reject) => rounds.push({ resolve, reject }))
+          : answerOthers(url),
+      ) as unknown as typeof fetch
+      await renderPanel()
+      fireEvent(document, new Event('visibilitychange'))
+      await settle()
+      const [old, current] = rounds.slice(-2)
+      const isReady = [{ index: 0, id: 'id0', online: true }]
+      current!.resolve({ ok: true, status: 200, json: () => Promise.resolve(isReady) })
+      await settle()
+      expect(tile('Grafana')).toHaveTextContent('Ready')
+      old!.reject()
+      await settle()
+      expect(tile('Grafana')).toHaveTextContent('Ready')
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
   it('remembers the status while an app is open', async () => {
     status = [{ index: 0, id: 'id0', online: true }]
     await renderPanel()
@@ -481,7 +507,7 @@ describe('when the settings are changed on another device', () => {
     expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).not.toBeNull()
     serve([grafana!, portainer!, { ...grafana!, index: 2 }])
     await wait(60_000)
-    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBeNull()
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBe('?')
   })
 
   it('does not open another app in place of the chosen first one', async () => {
@@ -661,7 +687,7 @@ describe('what is shown first', () => {
     window.localStorage.setItem(name, 'grafana id0')
     fireEvent(window, new Event('storage'))
     await settle()
-    expect(window.localStorage.getItem(name)).toBeNull()
+    expect(window.localStorage.getItem(name)).toBe('?')
   })
 
   it('shows at once what was chosen in another tab', async () => {
@@ -674,16 +700,29 @@ describe('what is shown first', () => {
     expect(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' })).not.toBeChecked()
   })
 
-  it('forgets a choice that fits two entries, and does not offer it for them', async () => {
+  it('asks again when the choice fits two entries, and does not offer it for them', async () => {
+    const stored = (): string | null =>
+      window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
     await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Twin' }])
     expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
-    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('The app that you wanted to see first')
+    expect(stored()).toBe('?')
 
     fireEvent.click(tile('Twin'))
     openMenu('Twin')
     expect(screen.getByRole('menuitem', { name: 'Reload this app' })).toBeInTheDocument()
     expect(screen.queryByText('Show this app first')).not.toBeInTheDocument()
+
+    // Also when only one of them is left: it can be the other one.
+    cleanup()
+    goTo(addressOf())
+    await renderPanel([{ ...APPS[2]!, index: 0, name: 'Twin' }])
+    expect(document.querySelector('iframe')).not.toBeInTheDocument()
+    fireEvent.click(tile('Twin'))
+    openMenu('Twin')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
+    expect(stored()).toBe(' id2')
   })
 
   it('works when the browser blocks storage', async () => {

@@ -121,6 +121,8 @@ describe('the script of the error page', () => {
   /** What the checks get: a problem, a status without one, or no answer at all. */
   let answers: (Answer | Promise<Answer>)[]
   let requests: string[]
+  /** Requests that may change something. */
+  let changes: string[]
   let reload: jest.Mock
   let state: { textContent: string }
   let page: { href: string; pathname: string; reload: jest.Mock }
@@ -171,6 +173,7 @@ describe('the script of the error page', () => {
     const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
     answers = []
     requests = []
+    changes = []
     reload = jest.fn()
     state = { textContent: '' }
     checks = false
@@ -198,8 +201,12 @@ describe('the script of the error page', () => {
       },
       getElementById: (id: string) => (id === 'retry' ? button : state),
     }
-    const fetchPage = (url: string, init: { redirect: string }): Promise<unknown> => {
+    const fetchPage = (
+      url: string,
+      init: { redirect: string; method: string },
+    ): Promise<unknown> => {
       requests.push(url)
+      if (init.method !== 'GET') changes.push(url)
       // A login page elsewhere can only be opened by the browser itself.
       expect(init.redirect).toBe('manual')
       return Promise.resolve(answers.shift()).then((answer) => {
@@ -345,6 +352,21 @@ describe('the script of the error page', () => {
     const seen = (url: string): string => new URL(url, `http://boat${path}`).pathname
     expect(seen(requests[0]!)).toBe(`${app}__ewp-check__`)
     expect(seen(page.href)).toBe(app)
+  })
+
+  it('changes something only when the user wants the app that is there now', async () => {
+    for (const [code, app] of [
+      ['refused', 'id-1'],
+      ['changed', ''],
+      ['changed', 'id-2'],
+    ] as const) {
+      open(code, app)
+      answers = [null, null]
+      if (checks) await tick()
+      click()
+      await settle()
+      expect(changes).toHaveLength(app === 'id-2' ? 1 : 0)
+    }
   })
 
   it('takes only the plugin at its word', async () => {

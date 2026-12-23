@@ -23,6 +23,9 @@ function write(name: string, value: string | null): void {
 export const readLastMode = (): boolean => read('mode') === 'night'
 export const saveLastMode = (isNight: boolean): void => write('mode', isNight ? 'night' : null)
 
+/** The user wants to see an app first, but it is not clear any more which one. */
+export const UNCLEAR = '?'
+
 /** Identity (see appIdentity) of the app to show when the panel opens, instead of the list of apps. */
 export const readFirstApp = (): string | null => read('firstApp')
 export const saveFirstApp = (key: string | null): void => write('firstApp', key)
