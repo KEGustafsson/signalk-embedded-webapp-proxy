@@ -1294,6 +1294,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         }
         const cookieFor = (host: string): string => cookiesFor(host).at(-1)!
 
+        it('but not when the page of another site leads there', () => {
+          const headers = { host: 'boat:3000', 'sec-fetch-site': 'cross-site' }
+          const { writeHead } = open(ids[0]!, 'grafana', headers)
+          expect(writeHead).toHaveBeenCalledWith(...leadsTo('grafana'))
+          expect((writeHead as jest.Mock).mock.calls[0]![1]).not.toHaveProperty('Set-Cookie')
+        })
+
         it('with a cookie that the app does not get', () => {
           const [pair, ...attributes] = cookieFor('boat:3000').split('; ')
           expect(pair).toMatch(new RegExp(`^ewp-app-[0-9a-f]{8}-grafana=${ids[0]}$`))
@@ -1322,11 +1329,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           expect(page).toContain('“Grafana” is at this address now.')
           expect(page).toContain('>Open “Grafana”</button>')
           const named = / data-app="(\w+)"/.exec(page)![1]!
-          const click = (app: string): { res: Response; setHeader: jest.Mock } => {
+          const click = (app: string, method = 'POST'): { res: Response; setHeader: jest.Mock } => {
             const setHeader = jest.fn()
             const res = Object.assign(mockErrorResponse(), { setHeader })
             const req = {
-              method: 'GET',
+              method,
               params: { appId: 'grafana' },
               ...checkOf(app, { again: true, host: 'boat:3000' }),
               headers: { host: 'boat:3000', cookie: pair },
@@ -1334,6 +1341,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
             return { res, setHeader }
           }
+          // Asking changes nothing.
+          expect(click(named, 'GET').setHeader).not.toHaveBeenCalled()
           // The page knows no app, or the settings were changed once more.
           expect(click('').setHeader).not.toHaveBeenCalled()
           const other = click('another')
@@ -1408,11 +1417,10 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             registeredGetHandlers.get('/apps')!({} as Request, list)
             const [{ id }] = (list.json as jest.Mock).mock.calls[0][0] as [{ id: string }]
             for (const written of ['grafana', '0']) {
-              const again = ask(
-                written,
-                cookie,
-                checkOf(id, { again: true, host: 'boat:3000', place: written }),
-              )
+              const again = ask(written, cookie, {
+                method: 'POST',
+                ...checkOf(id, { again: true, host: 'boat:3000', place: written }),
+              })
               const [, cookies] = (again.setHeader as jest.Mock).mock.calls[0] as [string, string[]]
               const bound = cookies.map((line) => line.split(';')[0]).join('; ')
               expect(bound.match(/-(grafana|0)=/g)?.sort()).toEqual(['-0=', '-grafana='])

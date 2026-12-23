@@ -2,6 +2,9 @@
 
 const FIRST_APP = 'signalk-embedded-webapp-proxy.firstApp'
 
+/** The user wants to see an app first, but it is not clear any more which one. */
+export const UNCLEAR = '?'
+
 /** Identity (see appIdentity) of the app to show when the panel opens, instead of the list of apps. */
 export function readFirstApp(): string | null {
   try {

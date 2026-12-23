@@ -1766,7 +1766,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         }
         const { id, place } = req.params
         const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
-        answerCheck(req, res, index, readCheck(req) ?? { app: '', again: false })
+        answerCheck(req, res, index, readCheck(req) ?? { app: '', again: false, accepts: false })
       })
 
       // Where the panel opens an app. The address names the app itself, not its
@@ -1786,9 +1786,15 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         const at = appConfig.appPath || String(index)
         res.writeHead(302, {
           Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/`,
-          'Set-Cookie': placesOf(String(index), appConfig).map((place) =>
-            bindingCookie(req, place, appIdentity(appConfig)),
-          ),
+          // Not when the page of another site leads here. If the place belonged
+          // to another app before, the user is asked.
+          ...(req.headers['sec-fetch-site'] === 'cross-site'
+            ? {}
+            : {
+                'Set-Cookie': placesOf(String(index), appConfig).map((place) =>
+                  bindingCookie(req, place, appIdentity(appConfig)),
+                ),
+              }),
           'Cache-Control': 'no-store',
         })
         res.end()
@@ -1821,9 +1827,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           }
           const check = readCheck(req)
           if (check) {
-            // The page has named another app than before, and the user wants that
-            // one from now on.
-            if (check.again && check.app === pair.appId && bound.some((id) => id !== pair.appId)) {
+            if (check.accepts && check.app === pair.appId && bound.length > 0) {
               res.setHeader(
                 'Set-Cookie',
                 [...new Set([...places, String(idx)])].map((place) =>

@@ -14,16 +14,17 @@ export function useStatus(active: boolean): Map<string, AppStatus> {
   React.useEffect(() => {
     if (!active) return
     const controller = new AbortController()
+    let latest = 0
     const update = (): void => {
       if (document.hidden) return
-      fetchStatus(controller.signal).then(
-        (list) => setStatus(new Map(list.map((entry) => [statusKey(entry), entry]))),
-        () => {
-          // Nobody knows, for example while the plugin is stopped. The next
-          // round may work.
-          if (!controller.signal.aborted) setStatus(new Map())
-        },
-      )
+      const round = ++latest
+      const show = (list: AppStatus[]): void => {
+        if (controller.signal.aborted || round !== latest) return
+        setStatus(new Map(list.map((entry) => [statusKey(entry), entry])))
+      }
+      // Without an answer, nobody knows, for example while the plugin is
+      // stopped. The next round may work.
+      fetchStatus(controller.signal).then(show, () => show([]))
     }
     update()
     const timer = setInterval(update, STATUS_INTERVAL_MS)
