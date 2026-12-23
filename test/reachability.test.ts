@@ -93,6 +93,10 @@ describe('probe', () => {
       online: false,
       reason: 'timeout',
     })
+    // Enough for an error page that waits for the app to come back.
+    await expect(probe(target(`http://127.0.0.1:${port}/`), 50, true)).resolves.toEqual({
+      online: true,
+    })
     for (const socket of sockets) socket.destroy()
   })
 

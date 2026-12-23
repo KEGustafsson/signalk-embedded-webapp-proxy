@@ -1199,25 +1199,22 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(errorBody(res)).toMatchObject({ reason: 'changed' })
       })
 
-      it('waits for a slow app, and asks no other one', async () => {
+      it('asks no other app', async () => {
         const asked = jest.fn((_: IncomingMessage, res: ServerResponse) => void res.end())
         const other = http.createServer(asked)
         await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve))
-        const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}`
-        server.removeAllListeners('request')
-        server.on('request', (_, res: ServerResponse) => void setTimeout(() => res.end(), 4500))
-        plugin.start(
-          {
-            apps: [
-              { name: 'Slow', url, appPath: 'grafana' },
-              { name: 'Other', url: otherUrl },
-            ],
-          },
-          jest.fn(),
-        )
-        expect((await check(readId())).writeHead).toHaveBeenCalledWith(204, expect.anything())
-        expect(asked).not.toHaveBeenCalled()
-        other.close()
+        try {
+          const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}`
+          const apps = [
+            { name: 'Grafana', url, appPath: 'grafana' },
+            { name: 'Other', url: otherUrl },
+          ]
+          plugin.start({ apps }, jest.fn())
+          expect((await check(readId())).writeHead).toHaveBeenCalledWith(204, expect.anything())
+          expect(asked).not.toHaveBeenCalled()
+        } finally {
+          await new Promise((resolve) => other.close(resolve))
+        }
       })
 
       it('tells nothing about an app that was changed in the meantime', async () => {
@@ -1244,7 +1241,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       const open = (id: string, place: string, headers = {}): Response => {
         const res = mockErrorResponse()
-        const req = { params: { id, place }, headers } as unknown as Request
+        const req = { method: 'GET', params: { id, place }, headers } as unknown as Request
         registeredGetHandlers.get('/open/:id/:place')!(req, res)
         return res
       }
@@ -1261,14 +1258,19 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(open(ids[2]!, '2').writeHead).toHaveBeenCalledWith(...leadsTo('2'))
       })
 
-      it('leads to the same app after a change of the order or the name', () => {
-        plugin.start({ apps: [apps[1], { ...apps[0], appPath: 'charts' }] }, jest.fn())
-        expect(open(ids[0]!, 'grafana').writeHead).toHaveBeenCalledWith(...leadsTo('charts'))
+      it('leads to the same app after a change of the order', () => {
+        plugin.start({ apps: [apps[1], apps[0]] }, jest.fn())
+        expect(open(ids[0]!, 'grafana').writeHead).toHaveBeenCalledWith(...leadsTo('grafana'))
         expect(open(ids[1]!, '1').writeHead).toHaveBeenCalledWith(...leadsTo('0'))
       })
 
-      it('leads to no other app when it is gone', () => {
-        plugin.start({ apps: [{ ...apps[0], url: 'http://localhost:9000' }] }, jest.fn())
+      it.each([
+        ['another address', [{ ...apps[0], url: 'http://localhost:9000' }]],
+        // They may have other settings than the one that was meant.
+        ['another name', [{ ...apps[0], appPath: 'charts' }]],
+        ['no name', [{ ...apps[0], appPath: '' }]],
+      ])('leads to no other entry when it is gone (%s)', (_, left) => {
+        plugin.start({ apps: left }, jest.fn())
         const res = open(ids[0]!, 'grafana')
         expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
         expect(errorBody(res)).toMatchObject({ reason: 'changed' })
@@ -1276,9 +1278,17 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(errorBody(check)).toMatchObject({ reason: 'changed' })
       })
 
+      it('leads to none of two entries that cannot be told apart', () => {
+        plugin.start({ apps: [apps[1], apps[2], apps[0]] }, jest.fn())
+        expect(open(ids[2]!, '2').writeHead).toHaveBeenCalledWith(409, expect.anything())
+        expect(open(ids[1]!, '1').writeHead).toHaveBeenCalledWith(...leadsTo('1'))
+      })
+
       it('waits for the plugin', () => {
         void plugin.stop()
         expect(errorBody(open(ids[0]!, 'grafana'))).toMatchObject({ reason: 'not-started' })
+        const page = open(ids[0]!, 'grafana', { accept: 'text/html', 'sec-fetch-dest': 'iframe' })
+        expect((page.end as jest.Mock).mock.calls[0][0]).toContain('data-opens-itself>')
       })
     })
 
@@ -1997,6 +2007,28 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         } finally {
           jest.useRealTimers()
         }
+      })
+
+      it('opens a page again by itself only where that cannot do harm', () => {
+        const socket = Object.assign(new EventEmitter(), { connecting: true })
+        const proxyReq = { setHeader: jest.fn(), once: jest.fn(), destroy: jest.fn(), socket }
+        const hangUp = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+        const load = (originalUrl: string): Request => {
+          const req = { ...pageLoad, socket: {}, originalUrl } as unknown as Request
+          onProxyReq(proxyReq, req)
+          return req
+        }
+        const path = '/plugins/signalk-embedded-webapp-proxy/proxy/0/'
+
+        // The app has not got the request.
+        expect(pageFor(load(`${path}login?code=1`), refused)).toContain('data-opens-itself>')
+        // The app may have got it.
+        const login = load(`${path}login?code=1`)
+        const start = load(path)
+        socket.emit('connect')
+        expect(pageFor(login, hangUp)).not.toContain('data-opens-itself>')
+        expect(pageFor(start, hangUp)).toContain('data-opens-itself>')
+        socket.emit('close')
       })
 
       it('lets a connected app take its time', () => {

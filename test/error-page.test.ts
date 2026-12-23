@@ -65,8 +65,9 @@ describe('the script of the error page', () => {
   type Listener = () => void
   let click: Listener
   let tick: () => Promise<void>
+  type Answer = string | number | null | Error
   /** What the checks get: a problem, a status without one, or no answer at all. */
-  let answers: (string | number | null | Error | Promise<never>)[]
+  let answers: (Answer | Promise<Answer>)[]
   let requests: { method: string; headers: Record<string, string> }[]
   let reload: jest.Mock
   let state: { textContent: string }
@@ -80,8 +81,21 @@ describe('the script of the error page', () => {
 
   const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
+  /** An answer that arrives when the test wants it to. */
+  function later(): [Promise<Answer>, (answer: Answer) => Promise<void>] {
+    let resolve: (answer: Answer) => void
+    const answer = new Promise<Answer>((settled) => (resolve = settled))
+    return [
+      answer,
+      (value) => {
+        resolve(value)
+        return settle()
+      },
+    ]
+  }
+
   /** Runs the script like a browser would, with just enough of a page around it. */
-  function open(code: string, app: string, visit = 'navigate'): void {
+  function open(code: string, app: string, visit = 'navigate', opensItself = true): void {
     const { body } = answerTo(request(PAGE))
     const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
     answers = []
@@ -96,6 +110,7 @@ describe('the script of the error page', () => {
       hidden: false,
       body: {
         getAttribute: (name: string) => (name === 'data-code' ? code : app),
+        hasAttribute: () => opensItself,
         classList: {
           add: (name: string) => void marks.push(name),
           toggle: (_: string, on: boolean) => (night = on),
@@ -108,11 +123,11 @@ describe('the script of the error page', () => {
       init: { method: string; headers: Record<string, string> },
     ): Promise<unknown> => {
       requests.push(init)
-      const answer = answers.shift()
-      if (answer instanceof Error) return Promise.reject(answer)
-      if (answer instanceof Promise) return answer
-      const [status, problem] = typeof answer === 'number' ? [answer, null] : [204, answer]
-      return Promise.resolve({ status, headers: { get: () => problem } })
+      return Promise.resolve(answers.shift()).then((answer) => {
+        if (answer instanceof Error) throw answer
+        const [status, problem] = typeof answer === 'number' ? [answer, null] : [204, answer]
+        return { status, headers: { get: () => problem } }
+      })
     }
     const setInterval = (check: Listener, ms: number): number => {
       checks = true
@@ -171,8 +186,25 @@ describe('the script of the error page', () => {
 
   it('shows another problem when there is one', async () => {
     open('refused', 'id-1')
-    answers = ['timeout']
+    // An app that hangs up is often about to be ready. Opening the page now could spoil it.
+    answers = ['closed', 'timeout']
     await tick()
+    expect(reload).not.toHaveBeenCalled()
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves it to the user when the page may work only once', async () => {
+    open('closed', 'id-1', 'navigate', false)
+    answers = ['refused', null, 'closed', null]
+    for (const text of ['', 'It is ready now.', '', 'It is ready now.']) {
+      await tick()
+      expect(state.textContent).toBe(text)
+    }
+    expect(reload).not.toHaveBeenCalled()
+    answers = [null]
+    click()
+    await settle()
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
@@ -248,7 +280,7 @@ describe('the script of the error page', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('waits for the plugin when it knows no app', async () => {
+  it('waits for the plugin at an address that names its app', async () => {
     open('not-started', '')
     answers = ['not-started', null]
     await tick()
@@ -258,6 +290,19 @@ describe('the script of the error page', () => {
     expect(reload).toHaveBeenCalledTimes(1)
     expect(requests[0]!.headers).toEqual({ 'X-Embedded-Webapp-Proxy-App': '' })
   })
+
+  it.each([null, 'refused'])(
+    'does not open an unknown app by itself once the plugin is there (%s)',
+    async (answer) => {
+      open('not-started', '', 'navigate', false)
+      answers = ['not-started', answer]
+      await tick()
+      expect(state.textContent).toBe('')
+      await tick()
+      expect(state.textContent).toBe('It is ready now.')
+      expect(reload).not.toHaveBeenCalled()
+    },
+  )
 
   it('opens the app again when the user asks for it, whatever the check says', async () => {
     open('refused', 'id-1', 'reload')
@@ -284,7 +329,8 @@ describe('the script of the error page', () => {
 
   it('does not let the user wait for a check that is on its way', async () => {
     open('timeout', 'id-1')
-    answers = [new Promise<never>(() => undefined), null]
+    const [late, arrive] = later()
+    answers = [late, null]
     await tick()
     await tick()
     expect(requests).toHaveLength(1)
@@ -292,5 +338,18 @@ describe('the script of the error page', () => {
     await settle()
     expect(requests.map(({ method }) => method)).toEqual(['GET', 'HEAD'])
     expect(reload).toHaveBeenCalledTimes(1)
+    await arrive('timeout')
+  })
+
+  it('opens nothing any more after it has heard that the app was changed', async () => {
+    open('refused', 'id-1')
+    const [late, arrive] = later()
+    answers = [late, 'changed']
+    click()
+    await tick()
+    expect(marks).toEqual(['changed'])
+    await arrive(null)
+    expect(reload).not.toHaveBeenCalled()
+    expect(state.textContent).toContain('settings of this app were changed')
   })
 })

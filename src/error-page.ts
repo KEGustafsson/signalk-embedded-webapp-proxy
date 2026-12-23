@@ -26,6 +26,12 @@ export interface ErrorAnswer {
   advice: string[]
   /** The app that could not be shown, if there is one. */
   appId?: string
+  /**
+   * Whether the page may be opened again without asking the user. Not if its
+   * address may work only once and the app may have got it already, nor if it
+   * could lead to another app by then.
+   */
+  opensItself?: boolean
 }
 
 /**
@@ -83,7 +89,7 @@ export const NOT_STARTED_ANSWER: ErrorAnswer = {
   title: 'Just a moment',
   message: 'The Embedded Webapp Proxy plugin is not running yet.',
   advice: [
-    'If the settings were just saved, the app opens here by itself in a few seconds.',
+    'If the settings were just saved, wait a few seconds.',
     'If not, check that the plugin is enabled.',
   ],
 }
@@ -138,9 +144,9 @@ body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
 `
 
 // Checks whether the app is back, for as long as the page is open: an app may be
-// started hours later. It then opens the page again, and also when there is
-// another problem to show. If opening it has not helped, it waits before it does
-// so again, because the app may be running and only this page of it fail.
+// started hours later. Then it opens the page again, or, if that is for the user
+// to decide, says that the app is ready. It also opens the page again to show
+// another problem. If that has not helped, it waits before it does so again.
 //
 // The page stays with its app. While the plugin restarts it waits, and when its
 // address leads to another app or none, it stops.
@@ -148,18 +154,15 @@ body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
 // "Try again" opens the page whether the app is back or not, so it only asks for
 // the app at this address (HEAD), which takes no time.
 //
-// Some pages are for the user to open again. An app that has answered may have
-// done what the address asks for, and at an address without an app, another one
-// may be set up later.
-//
 // An error without a mark comes from a web server in front of Signal K. A
 // redirect leads to its login page, which only the browser itself can open.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,timer;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,over=false,timer;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
+var opensItself=body.hasAttribute('data-opens-itself');
 function say(text){if(state.textContent!==text)state.textContent=text}
 // Same colours as the panel around it, or as the device when opened on its own.
 function night(){
@@ -170,14 +173,16 @@ function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
 return fetch(location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
+if(over)return;
 if(!now&&r.status>=500)throw 0;
-if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);body.classList.add('changed');
+if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(app&&now==='not-started')say('Signal K is still starting this plugin.');
 else if(clicked)location.reload();
 else if(now===code){wait=0;say('')}
-else if(Date.now()-opened>=wait)location.reload();
-}).catch(function(){say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
+else if(opensItself){if(now!=='closed'&&Date.now()-opened>=wait)location.reload()}
+else say(now&&code!=='not-started'?'':'It is ready now.');
+}).catch(function(){if(!over)say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
 button.addEventListener('click',function(){say('Opening\\u2026');check(true)});
 if(['unusable-page','unknown-app','changed'].indexOf(code)<0)timer=setInterval(function(){
@@ -192,7 +197,7 @@ function renderPage(answer: ErrorAnswer, nonce: string): string {
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
-    `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
+    `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"${answer.opensItself ? ' data-opens-itself' : ''}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
     `<ul>${advice}</ul><button id="retry" type="button">Try again</button>` +
     `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`
