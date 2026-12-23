@@ -116,6 +116,8 @@ background:var(--ewp-surface);border:1px solid #8795a4;border-radius:8px}
 .ewp-message.ewp-problem{background:#fdf0e8;color:#6e2c06}
 .ewp-message p{margin:0 0 6px;color:inherit}
 .ewp-message ul{margin:0;padding-left:20px}
+.ewp-message p+.ewp-button{margin-top:12px;background:var(--ewp-surface);border:1px solid var(--ewp-line)}
+.ewp-message p+.ewp-button:hover{border-color:var(--ewp-accent)}
 .ewp-undo{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 6px 6px 16px}
 
 .ewp-button[aria-pressed=true]{background:var(--ewp-accent-soft);color:var(--ewp-accent)}

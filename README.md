@@ -102,7 +102,7 @@ While an app is open, a bar above it lets you:
 - **Go back to the list** with **Apps**, or with the browser's Back button.
 - **Show two apps side by side**, for example a camera next to the chart. Drag the divider to give one of them more room. Tapping another app replaces the first one. On an upright screen the apps are above each other. A phone held upright shows one app at a time.
 - **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
-- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser.
+- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser. After a change of its address or of how it is reached, the panel asks you to choose again.
 
 **Night colours** follow Signal K: they turn on when `environment.mode` is `night`. You can also switch them yourself, in the list of apps or in the **⋮** menu. Your choice lasts until Signal K comes to the same, for example until it is dark, and then they follow it again. They apply to the panel, not to the apps in it.
 

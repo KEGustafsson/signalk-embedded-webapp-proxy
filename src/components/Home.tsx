@@ -24,6 +24,8 @@ interface HomeProps {
   status: Map<string, AppStatus>
   /** Name of an app that was closed because its settings were changed. */
   closed: string | null
+  /** Set when the app that should open first is not in the list any more. */
+  onForgetFirst: (() => void) | undefined
   onOpen: (key: string) => void
   onSetup: () => void
   night: boolean
@@ -37,6 +39,7 @@ export const Home: React.FC<HomeProps> = ({
   apps,
   status,
   closed,
+  onForgetFirst,
   onOpen,
   onSetup,
   night,
@@ -65,6 +68,17 @@ export const Home: React.FC<HomeProps> = ({
         </button>
       </div>
       {closed !== null && <ClosedMessage name={closed} />}
+      {onForgetFirst && (
+        <div className="ewp-message" role="status">
+          <p>
+            The app that you wanted to see first was changed or removed in the settings. To choose
+            one again, open it and select “Show this app first” in its ⋮ menu.
+          </p>
+          <button type="button" className="ewp-button" onClick={onForgetFirst}>
+            Do not show an app first
+          </button>
+        </div>
+      )}
       <ul className="ewp-tiles">
         {apps.map((app) => (
           <li key={appKey(app)}>

@@ -35,6 +35,10 @@ describe('routes', () => {
     return response.json()
   }
 
+  /** What tells this server apart from others. */
+  const serverKey = (): string =>
+    createHash('sha256').update(new URL(base).host).digest('hex').slice(0, 8)
+
   const readApps = async (): Promise<Record<string, unknown>[]> =>
     (await fetch(`${base}${PLUGIN}/apps`)).json() as Promise<Record<string, unknown>[]>
 
@@ -178,7 +182,9 @@ describe('routes', () => {
     it('is not opened by an error page of the app that was here before', async () => {
       start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
       const check = (id: string): Promise<globalThis.Response> =>
-        fetch(`${base}${PLUGIN}/proxy/0/`, { headers: { 'X-Embedded-Webapp-Proxy-App': id } })
+        fetch(`${base}${PLUGIN}/proxy/0/`, {
+          headers: { 'X-Embedded-Webapp-Proxy-App': `${serverKey()} ${id}` },
+        })
       expect((await check('old-id')).status).toBe(409)
       expect((await check('')).status).toBe(204)
     })
@@ -191,8 +197,10 @@ describe('routes', () => {
       expect((await open(id)).headers.get('location')).toBe('/@signalk/freeboard-sk/')
       expect((await open(id)).headers.get('set-cookie')).toBeNull()
       // Nor does it get requests of pages that belong to the app before it.
-      const host = createHash('sha256').update(new URL(base).host).digest('hex').slice(0, 8)
-      const old = { redirect: 'manual' as const, headers: { cookie: `ewp-app-${host}-0=old` } }
+      const old = {
+        redirect: 'manual' as const,
+        headers: { cookie: `ewp-app-${serverKey()}-0=old` },
+      }
       expect((await fetch(`${base}${PLUGIN}/proxy/0/`, old)).status).toBe(409)
       expect((await open('old-id')).status).toBe(409)
     })
