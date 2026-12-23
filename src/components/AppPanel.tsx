@@ -64,8 +64,9 @@ const AppPanel: React.FC = () => {
 
   React.useEffect(() => {
     if (state !== 'ready' || readPlace().app !== null) return
+    const first = readFirstApp()
     const chosen =
-      apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === readFirstApp())
+      first === null && apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === first)
     if (chosen.length === 1) replace(appKey(chosen[0]!))
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
@@ -96,7 +97,7 @@ const AppPanel: React.FC = () => {
 
   // With other settings, it is another app. The user decides whether they want it.
   const isFirstMissing =
-    state === 'ready' && apps.length > 1 && firstApp !== null && !apps.some(opensFirst)
+    state === 'ready' && apps.length > 0 && firstApp !== null && !apps.some(opensFirst)
 
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
   const second = useOpenApp(apps, besideKey, state === 'ready', null)

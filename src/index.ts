@@ -8,6 +8,7 @@ import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
 import {
   CHANGED_ANSWER,
+  changedAnswer,
   CHECK_PATH,
   NOT_STARTED_ANSWER,
   readCheck,
@@ -1952,26 +1953,29 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             sendError(req, res, { ...NOT_STARTED_ANSWER, ...meant })
             return
           }
-          const check = readCheck(req)
-          if (check && currentApps[idx]) {
-            // "Try again" after the page has said that this is another app now.
-            // The user wants that one from now on.
-            if (check.again && !check.app && bound.length > 0) {
-              const id = appIdentity(currentApps[idx])
-              res.setHeader(
-                'Set-Cookie',
-                [...new Set([...places, String(idx)])].map((place) =>
-                  bindingCookie(req, place, id),
-                ),
-              )
-            }
-            answerCheck(req, res, idx, check)
-            return
-          }
           const appConfig = currentApps[idx]
-          if (appConfig && bound.some((id) => id !== appIdentity(appConfig))) {
-            sendError(req, res, CHANGED_ANSWER)
-            return
+          if (appConfig) {
+            const id = appIdentity(appConfig)
+            const isBoundToAnother = bound.some((other) => other !== id)
+            const check = readCheck(req)
+            if (check) {
+              // The page has named another app than before, and the user wants
+              // that one from now on.
+              if (check.again && check.app === id && isBoundToAnother) {
+                res.setHeader(
+                  'Set-Cookie',
+                  [...new Set([...places, String(idx)])].map((place) =>
+                    bindingCookie(req, place, id),
+                  ),
+                )
+              }
+              answerCheck(req, res, idx, check)
+              return
+            }
+            if (isBoundToAnother) {
+              sendError(req, res, changedAnswer(appConfig.name, id))
+              return
+            }
           }
           const localPath = appConfig?.localPath
           if (localPath) {
