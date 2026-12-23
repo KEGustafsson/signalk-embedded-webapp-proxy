@@ -1510,7 +1510,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         })
 
         it('and leaves the checks of another Signal K server to that one', () => {
-          const inner = checkOf('its-own', { host: '127.0.0.1:3001', place: '0' }).url
+          const { url: check } = checkOf('its-own', { host: '127.0.0.1:3001', place: '0' })
+          const inner = `${check}&via=${ids[0]!}`
           const plugins = '/plugins/signalk-embedded-webapp-proxy/proxy'
           for (const url of [
             // The whole server is an app here, or only one of its apps.
@@ -1523,7 +1524,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
               params: { appId: 'grafana' },
               url,
               originalUrl: `${plugins}/grafana${url}`,
-              headers: { host: 'boat:3000', cookie: cookieFor('boat:3000').split(';')[0] },
+              headers: { host: 'boat:3000' },
             } as unknown as Request
             registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
             expect(res.writeHead).not.toHaveBeenCalled()
@@ -1533,97 +1534,49 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
         describe('also when it is another Signal K server', () => {
           const INNER = '/plugins/x/proxy/0'
-          /** What the browser gets when the app answers with these headers. */
-          const flushHeaders = jest.fn()
-          const passOn = (sent: object, req: object): Record<string, unknown> => {
-            flushHeaders.mockClear()
-            const ofGrafana = mockCreateProxyMiddleware.mock.calls
-              .map(
-                ([options]) =>
-                  options as {
-                    target: string
-                    on: { proxyRes: (...args: unknown[]) => void }
-                  },
-              )
-              .filter(({ target }) => target.includes('localhost:3000'))
-            const { on } = ofGrafana.at(-1)!
-            const headers = { ...sent } as Record<string, unknown>
-            const answer = Object.assign(new EventEmitter(), { headers, pipe: jest.fn() })
-            const res = { writeHead: jest.fn(), on: jest.fn(), flushHeaders }
-            const request = {
-              method: 'GET',
-              params: { appId: 'grafana' },
-              headers: { host: 'boat:3000' },
-              ...req,
+          const OUTER = 'aaaaaaaaaaaa'
+          const THIRD = 'bbbbbbbbbbbb'
+          const hooks = (): Record<'proxyReq' | 'proxyRes', (...args: unknown[]) => void> =>
+            (mockCreateProxyMiddleware.mock.calls[0]![0] as { on: never }).on
+
+          it('which gets to know through which app its pages are requested', () => {
+            const wayFor = (headers: object, originalUrl = `${PATH}grafana/`): unknown => {
+              const setHeader = jest.fn()
+              const req = { method: 'GET', originalUrl, headers, socket: {} }
+              hooks().proxyReq({ setHeader, once: jest.fn() }, req)
+              return new Map(setHeader.mock.calls as [string, string][]).get('x-ewp-via')
             }
-            on.proxyRes(answer, request, res)
-            return res.writeHead.mock.calls[0]![1] as Record<string, unknown>
-          }
-
-          it('from its first error page on', () => {
-            const page = { 'x-ewp-page': '1', 'set-cookie': ['a=1'] }
-            const here = { host: 'boat:3000', 'sec-fetch-site': 'same-origin' }
-            const elsewhere = { host: 'boat:3000', 'sec-fetch-site': 'cross-site' }
-            const [byNumber, byName] = cookiesFor('boat:3000')
-            const bound = ['a=1', byName]
-            expect(passOn(page, {})['set-cookie']).toEqual(bound)
-            expect(passOn(page, { headers: elsewhere })['set-cookie']).toEqual(bound)
-            // The browser does not send its cookies with a form of another site.
-            expect(passOn(page, { method: 'POST', headers: here })['set-cookie']).toEqual(bound)
-            expect(passOn(page, { method: 'POST', headers: elsewhere })['set-cookie']).toEqual([
-              'a=1',
-            ])
-            expect(passOn({ 'set-cookie': ['a=1'] }, {})['set-cookie']).toEqual(['a=1'])
-            // Only as the place is written: the name may belong to another app now.
-            expect(passOn(page, { params: { appId: '0' } })['set-cookie']).toEqual([
-              'a=1',
-              byNumber,
-            ])
+            const page = { accept: 'text/html', 'sec-fetch-dest': 'document' }
+            expect(wayFor(page)).toBe(ids[0])
+            expect(wayFor({ ...page, 'x-ewp-via': OUTER })).toBe(`${OUTER}.${ids[0]}`)
+            expect(wayFor({ ...page, 'x-ewp-via': '"><script>' })).toBe(ids[0])
+            expect(wayFor({}, `${PATH}grafana${INNER}/__ewp-check__?at=1`)).toBe(ids[0])
+            // It is of no use for anything else.
+            expect(wayFor({ accept: '*/*' })).toBeUndefined()
           })
 
-          it('without a delay that could undo a newer choice', () => {
-            plugin.start({ apps: apps.map((app) => ({ ...app, rewritePaths: true })) }, jest.fn())
-            const html = { 'content-type': 'text/html', 'x-ewp-page': '1' }
-            expect(passOn(html, {})).toHaveProperty('set-cookie')
-            expect(flushHeaders).toHaveBeenCalledTimes(1)
-            passOn({ 'content-type': 'text/css' }, {})
-            expect(flushHeaders).not.toHaveBeenCalled()
-          })
-
-          it('but not if its place was given to another app meanwhile', () => {
-            const late = { 'x-ewp-page': '1' }
-            const [grafana, ...others] = apps
-            const isBound = (now: object[]): boolean => {
-              plugin.start({ apps: now }, jest.fn())
-              return 'set-cookie' in passOn(late, {})
+          it.each(['GET', 'POST'])('and only gets the checks of its own pages (%s)', (method) => {
+            const check = (via: string, headers = {}, url = `${INNER}/__ewp-check__`): Response => {
+              const originalUrl = `${PATH}grafana${url}?at=1&app=2${via && `&via=${via}`}`
+              return visit('session=secret', headers, { method, originalUrl }).res
             }
-            // The place is the name in the address, not the number of the app.
-            expect(isBound([{ ...grafana, appPath: 'charts' }, ...others])).toBe(false)
-            expect(isBound([{ ...grafana, url: 'http://localhost:9000' }])).toBe(false)
-            expect(isBound(others)).toBe(false)
-            expect(isBound([...others, grafana!])).toBe(true)
-          })
-
-          it.each(['GET', 'POST'])('so that no other app gets the checks (%s)', (method) => {
-            const originalUrl = `${PATH}grafana${INNER}/__ewp-check__?at=1&app=2`
-            const [pair] = cookieFor('boat:3000').split(';')
-            visit(pair!, {}, { method, originalUrl })
-            expect(proxies[0]).toHaveBeenCalledTimes(1)
-            for (const [cookie, next] of [
-              // The page asks the user before it opens the app.
-              ['session=secret', 'Grafana'],
-              // The next page does.
-              [pair!.replace(/=.*/, '=other'), undefined],
-            ] as const) {
-              const { res } = visit(cookie, {}, { method, originalUrl })
+            const [mine] = ids as [string]
+            check(mine)
+            check(`${mine}.${THIRD}`) // of a server behind it
+            check(`${OUTER}.${mine}`, { 'x-ewp-via': OUTER })
+            check('', {}, '/login') // not a check
+            expect(proxies[0]).toHaveBeenCalledTimes(4)
+            for (const res of [
+              check(''),
+              check(THIRD),
+              check(`${OUTER}.${mine}`),
+              check(mine, { 'x-ewp-via': OUTER }),
+              check(`${THIRD}.${mine}`, { 'x-ewp-via': OUTER }),
+            ]) {
               expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
-              expect(errorBody(res)).toMatchObject({ reason: 'changed' })
-              expect((errorBody(res) as { next?: string }).next).toBe(next)
+              expect(errorBody(res)).toEqual({ error: expect.any(String), reason: 'changed' })
             }
-            expect(proxies[0]).toHaveBeenCalledTimes(1)
-            // Other requests are not checks.
-            visit('a=1', {}, { method, originalUrl: `${PATH}grafana/login?next=/__ewp-check__` })
-            expect(proxies[0]).toHaveBeenCalledTimes(2)
+            expect(proxies[0]).toHaveBeenCalledTimes(4)
           })
 
           it.each([
@@ -1631,10 +1584,14 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             [`${INNER}/__ewp-check__?at=1&again`, true],
             ['/login?next=/__ewp-check__', true],
           ])('and only the user makes the browser ask for a password (%s)', (url, isPassedOn) => {
-            const login = { 'www-authenticate': 'Basic', 'set-cookie': ['login=renewed'] }
-            const headers = passOn(login, { originalUrl: `${PATH}grafana${url}` })
-            expect(headers['set-cookie']).toEqual(['login=renewed'])
-            expect('www-authenticate' in headers).toBe(isPassedOn)
+            const headers = { 'www-authenticate': 'Basic', 'set-cookie': ['login=renewed'] }
+            const answer = Object.assign(new EventEmitter(), { headers, pipe: jest.fn() })
+            const res = { writeHead: jest.fn(), on: jest.fn() }
+            const req = { method: 'GET', originalUrl: `${PATH}grafana${url}`, headers: {} }
+            hooks().proxyRes(answer, req, res)
+            const [, sent] = res.writeHead.mock.calls[0] as [number, object]
+            expect(sent).toHaveProperty('set-cookie', ['login=renewed'])
+            expect('www-authenticate' in sent).toBe(isPassedOn)
           })
         })
 

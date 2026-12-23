@@ -10,12 +10,13 @@ import {
   CHANGED_ANSWER,
   changedAnswer,
   CHECK_PATH,
-  PAGE_MARK,
   NOT_STARTED_ANSWER,
   readCheck,
   readForeignCheck,
   sendError,
   sendReady,
+  VIA_HEADER,
+  wayTo,
   type Check,
   unknownAppAnswer,
   unreachableAnswer,
@@ -449,8 +450,7 @@ function stripInvalidHeaders(req: IncomingMessage): void {
  * When the panel opens an app, a cookie says which app the pages at its place
  * belong to. The check that `/open` makes then also holds for the next request,
  * and for what a page sends later, when its place can have been given to another
- * app. A place that was opened without the panel has no such cookie, unless it
- * shows an error page of another server with this plugin.
+ * app. A place that was opened without the panel has no such cookie.
  *
  * Browsers share cookies between all ports of a host, and an embedded app can be
  * a Signal K server with this plugin, too. Each one has names of its own.
@@ -1497,6 +1497,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 watchForTimeouts(proxyReq, req)
                 const defaultProto = isEncrypted(req) ? 'https' : 'http'
                 applyForwardedHeaders(proxyReq, req, defaultProto)
+                const way = wayTo(appId, req)
+                if (way) proxyReq.setHeader(VIA_HEADER, way)
                 // Realign Origin with the upstream Host that changeOrigin
                 // wrote. Apps that enforce same-origin WebSocket/CORS policy
                 // (and CSRF-preflight checks) reject cross-origin POSTs when
@@ -1581,49 +1583,32 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                       appConfig.path,
                     )
                   }
-                }
 
-                // An error page of another Signal K server. It stays open and
-                // asks about its app, so its place is bound to that server, as
-                // it is written in the address (number or name). This replaces
-                // no binding: a request with another one does not get here.
-                // Browsers send it even when another site leads here, except
-                // with a form. And if the page has taken so long that its place
-                // belongs to another app now, it is not bound.
-                const isErrorPage = proxyRes.headers[PAGE_MARK] !== undefined
-                if (isErrorPage && (req.method === 'GET' || isFromHere(req))) {
-                  const place = firstHeaderValue((req as Request).params['appId'])
-                  if (proxies[resolveAppIndex(place, currentApps)]?.appId === appId) {
-                    proxyRes.headers['set-cookie'] = [
-                      ...(proxyRes.headers['set-cookie'] ?? []),
-                      bindingCookie(req, place.toLowerCase(), appId),
-                    ]
+                  // HTML responses get the rewrite script injected (and any
+                  // upstream CSP nonce-patched rather than stripped, so the
+                  // proxied app keeps its own XSS containment). Everything else
+                  // streams straight through. rewriteHtmlResponse fails safe
+                  // (502/503 or a pass-through) on decode/size/charset issues.
+                  if (ct.includes('text/html')) {
+                    rewriteHtmlResponse(proxyRes, res, {
+                      rewriteScript,
+                      proxyPathPrefix,
+                      appBasePath: appConfig.path,
+                      logError: logProblem,
+                      refuse: (status, error) => {
+                        logProblem(error)
+                        sendError(
+                          req,
+                          res,
+                          unusablePageAnswer(appConfig.name, appId, status, error),
+                        )
+                      },
+                    })
+                    return
                   }
                 }
 
-                // HTML responses get the rewrite script injected (and any
-                // upstream CSP nonce-patched rather than stripped, so the
-                // proxied app keeps its own XSS containment). Everything else
-                // streams straight through. rewriteHtmlResponse fails safe
-                // (502/503 or a pass-through) on decode/size/charset issues.
-                // An error page has no such addresses. It passes right away, so
-                // that its binding does not arrive after a newer one.
-                if (enableRewrite && !isErrorPage && ct.includes('text/html')) {
-                  rewriteHtmlResponse(proxyRes, res, {
-                    rewriteScript,
-                    proxyPathPrefix,
-                    appBasePath: appConfig.path,
-                    logError: logProblem,
-                    refuse: (status, error) => {
-                      logProblem(error)
-                      sendError(req, res, unusablePageAnswer(appConfig.name, appId, status, error))
-                    },
-                  })
-                  return
-                }
-
                 streamThrough(proxyRes, res)
-                if (isErrorPage) res.flushHeaders()
               },
               error(err: Error, req: IncomingMessage, res: ServerResponse | Socket): void {
                 logProblem(err.message)
@@ -1881,16 +1866,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             answerCheck(req, res, idx, check)
             return
           }
-          // The check of another server must not get to an app that may have
-          // taken its place. Its page is bound, unless the browser takes no
-          // cookies. Then the page opens only when the user says so.
-          const isAstray = bound.length === 0 && readForeignCheck(req) !== undefined
+          // The check of another server must only get to the app that its page
+          // came from, and not to one that has taken its place.
+          const isAstray = readForeignCheck(req)?.isFor(pair.appId) === false
           if (isAstray || bound.some((id) => id !== pair.appId)) {
-            const { name } = currentApps[idx]!
-            sendError(req, res, {
-              ...changedAnswer(name, pair.appId),
-              ...(isAstray ? { next: name } : {}),
-            })
+            sendError(req, res, changedAnswer(currentApps[idx]!.name, pair.appId))
             return
           }
           // Node has already answered this header. The proxy library skips its
