@@ -309,6 +309,32 @@ describe('when the settings are changed on another device', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Grafana was closed')
   })
 
+  it('does not reload the app that the user has opened meanwhile at the same place', async () => {
+    const [first, second] = ['old', 'new'].map((id) => ({
+      index: 0,
+      id,
+      name: `The ${id} one`,
+      appPath: 'tools',
+    }))
+    const other = { index: 1, id: 'other', name: 'Other' }
+    await renderPanel([first!, other])
+    fireEvent.click(tile('The old one'))
+    await wait(0)
+    openMenu('The old one')
+    let answerLate: () => void = () => undefined
+    appsAnswer = () =>
+      new Promise((_, reject) => (answerLate = () => reject(new Error('connection lost'))))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
+    serve([second!, other])
+    await wait(60_000)
+    fireEvent.click(tile('The new one'))
+    const setSrc = jest.spyOn(HTMLIFrameElement.prototype, 'src', 'set')
+    answerLate()
+    await wait(0)
+    expect(screen.getByTitle('The new one')).toBeInTheDocument()
+    expect(setSrc).not.toHaveBeenCalled()
+  })
+
   it('keeps an app running when only its place in the list has changed', async () => {
     await renderPanel()
     fireEvent.click(tile('Portainer'))

@@ -63,7 +63,7 @@ export const FAILURE_TEXT: Record<FailureReason, FailureText> = {
     short: 'Connection dropped',
     message: 'The app closed the connection without answering.',
     advice: [
-      'If the app has just been started, wait a moment. It opens here by itself.',
+      'If the app has just been started, wait a moment.',
       'If the app needs a secure connection, change http:// to https:// in its address.',
     ],
   },
