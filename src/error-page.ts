@@ -138,10 +138,10 @@ button{font:inherit;font-weight:600;min-height:44px;padding:0 20px;border:0;bord
 background:#0b4fae;color:#fff;cursor:pointer}
 .changed p,.changed ul,.changed button{display:none}
 .changed #state{margin-left:0}
-button:focus-visible{outline:3px solid #7fb2ff;outline-offset:2px}
+button:focus-visible{outline:3px solid #2f7be8;outline-offset:2px}
 #state{display:inline-block;margin-left:12px;color:#51606f}
 body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
-.night button{background:#7fb2ff;color:#0b1a2b}.night #state{color:#8b9aa9}
+.night button{background:#7fb2ff;color:#0b1a2b}.night button:focus-visible{outline-color:#7fb2ff}.night #state{color:#8b9aa9}
 `
 
 /** Problems that end only when the user does something. */

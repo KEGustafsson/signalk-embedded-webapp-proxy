@@ -6,7 +6,7 @@
  */
 export const STYLES = `
 .ewp{--ewp-page:#f4f7fb;--ewp-surface:#fff;--ewp-text:#1b2733;--ewp-muted:#51606f;--ewp-line:#d5dee8;
---ewp-accent:#0b4fae;--ewp-accent-soft:#e3edfa;--ewp-ok:#1a7f4b;--ewp-off:#a8430a;--ewp-focus:#5b9dff;
+--ewp-accent:#0b4fae;--ewp-accent-soft:#e3edfa;--ewp-ok:#1a7f4b;--ewp-off:#a8430a;--ewp-focus:#2f7be8;
 position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--ewp-page);
 color:var(--ewp-text);font-size:16px;line-height:1.4}
 .ewp *,.ewp *::before{box-sizing:border-box}
@@ -22,6 +22,8 @@ border-radius:8px;white-space:nowrap}
 .ewp-button:hover,.ewp-tab:hover,.ewp-item:hover{background:var(--ewp-accent-soft);color:inherit;text-decoration:none}
 .ewp-primary,.ewp-primary:hover{background:var(--ewp-accent);color:#fff;padding:0 20px}
 .ewp a:focus-visible,.ewp button:focus-visible{outline:3px solid var(--ewp-focus);outline-offset:-3px}
+.ewp .ewp-primary:focus-visible{outline-offset:2px}
+.ewp .ewp-handle:focus-visible{outline-color:#fff}
 
 .ewp-bar{flex:none;display:flex;align-items:center;gap:4px;height:52px;padding:0 8px;position:relative;z-index:2;
 background:var(--ewp-surface);border-bottom:1px solid var(--ewp-line)}
