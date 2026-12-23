@@ -155,8 +155,9 @@ button{background:#7fb2ff;color:#0b1a2b}#state{color:#9fb0c0}}
 // "Try again" opens the page whether the app is back or not, so it only asks for
 // the app at this address (HEAD), which takes no time.
 //
-// An error without a mark comes from a web server in front of Signal K. A
-// redirect leads to its login page, which only the browser itself can open.
+// An error without a mark comes from Signal K, when the login has expired, or
+// from a web server in front of it. A redirect leads to the login page of that
+// server, which only the browser itself can open.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
@@ -170,14 +171,16 @@ var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000
 return fetch(location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
 if(over)return;
-if(!now&&r.status>=500)throw 0;
+var login=r.status===401||r.status===403;
+if(!now&&!login&&r.status>=400)throw 0;
 if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(app&&now==='not-started')say('Signal K is still starting this plugin.');
 else if(clicked)location.reload();
+else if(login)say('Please log in to Signal K again.');
 else if(now===code){wait=0;say('')}
-else if(opensItself){if(now!=='closed'&&Date.now()-opened>=wait)location.reload()}
-else say(now&&code!=='not-started'?'':'It is ready now.');
+else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
+else{say('');if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)location.reload()}
 }).catch(function(){if(!over)say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
 button.addEventListener('click',function(){say('Opening\\u2026');check(true)});
