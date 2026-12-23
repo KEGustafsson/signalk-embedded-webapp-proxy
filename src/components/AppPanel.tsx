@@ -31,7 +31,9 @@ const Note: React.FC<{ title: string; children: React.ReactNode; alert?: boolean
   alert,
 }) => (
   <div className="ewp-note" role={alert ? 'alert' : undefined}>
-    <h2>{title}</h2>
+    <h2 tabIndex={-1} data-focus>
+      {title}
+    </h2>
     {children}
   </div>
 )
@@ -47,7 +49,7 @@ const AppPanel: React.FC = () => {
   const fullScreen = useFullScreen(root)
   const height = usePanelHeight(root, fullScreen.active)
 
-  const { apps, state, retry, refresh, reloadAfterRestart } = useApps(currentKey)
+  const { apps, state, loginExpired, retry, refresh, reloadAfterRestart } = useApps(currentKey)
 
   React.useEffect(() => {
     if (state !== 'ready' || readApp() !== null) return
@@ -83,6 +85,7 @@ const AppPanel: React.FC = () => {
 
   const shown = current && appRef(current)
   const settingUp = currentKey === SETUP
+  const barVisible = !!current && (!fullScreen.active || barShown)
   const status = useStatus(apps.length > 0 && !current && !settingUp)
 
   React.useEffect(() => {
@@ -91,6 +94,8 @@ const AppPanel: React.FC = () => {
     setBarShown(false)
     setClosed(null)
   }, [shown])
+
+  React.useEffect(() => setBarShown(false), [fullScreen.active])
 
   React.useEffect(() => {
     if (!barShown) return
@@ -103,12 +108,14 @@ const AppPanel: React.FC = () => {
   const reload = async (app: AppInfo): Promise<void> => {
     const frame = frames.current.get(appKey(app))
     const list = await refresh()
+    // The panel asks for the login. Until then, the app is best left as it is.
+    if (list === 'not-allowed') return
     // If another app has taken its place, the panel closes this one by itself.
-    if (list && !list.some((other) => appRef(other) === appRef(app))) return
+    if (list !== 'failed' && !list.some((other) => appRef(other) === appRef(app))) return
     if (!frame || frames.current.get(appKey(app)) !== frame) return
     try {
       // Without a list, the start page says what is wrong and waits.
-      if (!list) throw new Error('Signal K does not answer')
+      if (list === 'failed') throw new Error('Signal K does not answer')
       // Stay on the page the app is showing now.
       frame.contentWindow?.location.reload()
     } catch {
@@ -131,6 +138,21 @@ const AppPanel: React.FC = () => {
     await saveEntries(entries, loaded)
     await reloadAfterRestart()
   }
+
+  // The control that was just used is often gone afterwards. The focus must not
+  // go with it, or keyboard and screen reader users have to start over.
+  const hadFocus = React.useRef(false)
+  React.useEffect(() => {
+    const update = (event: FocusEvent): void => {
+      hadFocus.current = !!root.current?.contains(event.target as Node)
+    }
+    document.addEventListener('focusin', update)
+    return () => document.removeEventListener('focusin', update)
+  }, [])
+  React.useEffect(() => {
+    if (!hadFocus.current || (document.activeElement ?? document.body) !== document.body) return
+    root.current?.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true })
+  }, [shown, state, barVisible, settingUp])
 
   let content: React.ReactNode = null
   if (state === 'loading') {
@@ -203,7 +225,7 @@ const AppPanel: React.FC = () => {
   return (
     <div ref={root} className={className} style={{ height }}>
       <style>{STYLES}</style>
-      {current && (!fullScreen.active || barShown) && (
+      {barVisible && current && (
         <AppBar
           apps={apps}
           current={current}
@@ -224,6 +246,7 @@ const AppPanel: React.FC = () => {
         <button
           type="button"
           className="ewp-handle"
+          data-focus
           onClick={() => setBarShown(true)}
           aria-label="Show the app bar"
           title="Show the app bar"
@@ -231,11 +254,23 @@ const AppPanel: React.FC = () => {
           <Icon name="down" />
         </button>
       )}
+      {loginExpired && (
+        <p className="ewp-message ewp-login" role="alert">
+          Your login to Signal K has expired.
+          {/* In a new tab, so that the running apps stay. The panel notices the new login. */}
+          <a className="ewp-button ewp-primary" href="#/login" target="_blank" rel="noreferrer">
+            Log in
+          </a>
+        </p>
+      )}
       {content}
       {/* Stays mounted behind the list of apps, so running apps keep their state. */}
       <div className="ewp-stage" hidden={!current}>
         {apps
           .filter((app) => app === current || running.includes(appRef(app)))
+          // Not in the order of the list: when that changes, moving a frame in
+          // the page would make the browser load it again.
+          .sort((a, b) => (appRef(a) < appRef(b) ? -1 : 1))
           .map((app) => {
             const key = appKey(app)
             return (

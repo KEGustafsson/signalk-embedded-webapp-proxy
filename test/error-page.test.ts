@@ -20,13 +20,15 @@ describe('isPageLoad', () => {
   it('is true for a browser opening a page or a frame', () => {
     expect(isPageLoad(request(PAGE))).toBe(true)
     expect(isPageLoad(request({ ...HTML, 'sec-fetch-dest': 'iframe' }))).toBe(true)
+    expect(isPageLoad(request(PAGE, 'POST'))).toBe(true) // a form
   })
 
   it('is false for background requests, even if they accept HTML', () => {
     expect(isPageLoad(request({ accept: '*/*' }))).toBe(false)
     expect(isPageLoad(request(HTML))).toBe(false)
     expect(isPageLoad(request({ ...HTML, 'sec-fetch-dest': 'empty' }))).toBe(false)
-    expect(isPageLoad(request(PAGE, 'POST'))).toBe(false)
+    expect(isPageLoad(request(HTML, 'POST'))).toBe(false)
+    expect(isPageLoad(request(PAGE, 'HEAD'))).toBe(false)
   })
 })
 
@@ -38,6 +40,21 @@ describe('sendError', () => {
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
     expect(body).toContain('data-code="refused" data-app="id-1"')
+  })
+
+  it('never sends a form again', () => {
+    const page = (method: string, originalUrl: string): string => {
+      const res = { writeHead: jest.fn(), end: jest.fn() }
+      const req = Object.assign(request(PAGE, method), { originalUrl })
+      const answer = { ...unreachableAnswer('NAS', 'id-1', 'refused'), opensItself: true }
+      sendError(req, res as unknown as ServerResponse, answer)
+      return /<body[^>]*>/.exec((res.end.mock.calls[0] as [string])[0])![0]
+    }
+    const path = '/plugins/signalk-embedded-webapp-proxy/proxy/nas'
+    expect(page('GET', `${path}/login`)).toContain(' data-opens-itself')
+    expect(page('POST', `${path}/login?next=/proxy/x`)).toContain(` data-start="${path}/"`)
+    expect(page('POST', `${path}/login`)).not.toContain('data-opens-itself')
+    expect(page('POST', '/elsewhere')).not.toMatch(/data-(start|opens)/)
   })
 
   it('runs its own script and nothing else', () => {
@@ -65,12 +82,14 @@ describe('the script of the error page', () => {
   type Listener = () => void
   let click: Listener
   let tick: () => Promise<void>
+  let wwwAuthenticate: string | null
   type Answer = string | number | null | Error
   /** What the checks get: a problem, a status without one, or no answer at all. */
   let answers: (Answer | Promise<Answer>)[]
   let requests: { method: string; headers: Record<string, string> }[]
   let reload: jest.Mock
   let state: { textContent: string }
+  let page: { href: string; reload: jest.Mock }
   let checks: boolean
   let clock: number
   /** Classes the script has set on the page. */
@@ -92,7 +111,13 @@ describe('the script of the error page', () => {
   }
 
   /** Runs the script like a browser would, with just enough of a page around it. */
-  function open(code: string, app: string, visit = 'navigate', opensItself = true): void {
+  function open(
+    code: string,
+    app: string,
+    visit = 'navigate',
+    opensItself = true,
+    start: string | null = null,
+  ): void {
     const { body } = answerTo(request(PAGE))
     const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
     answers = []
@@ -100,13 +125,20 @@ describe('the script of the error page', () => {
     reload = jest.fn()
     state = { textContent: '' }
     checks = false
+    wwwAuthenticate = null
     clock = 0
     marks = []
+    page = { href: '/proxy/grafana/', reload }
     const button = { addEventListener: (_: string, listener: Listener) => (click = listener) }
     const document = {
       hidden: false,
       body: {
-        getAttribute: (name: string) => (name === 'data-code' ? code : app),
+        getAttribute: (name: string) =>
+          new Map([
+            ['data-code', code],
+            ['data-app', app],
+            ['data-start', start],
+          ]).get(name) ?? null,
         hasAttribute: () => opensItself,
         classList: { add: (name: string) => void marks.push(name) },
       },
@@ -119,8 +151,13 @@ describe('the script of the error page', () => {
       requests.push(init)
       return Promise.resolve(answers.shift()).then((answer) => {
         if (answer instanceof Error) throw answer
-        const [status, problem] = typeof answer === 'number' ? [answer, null] : [204, answer]
-        return { status, headers: { get: () => problem } }
+        const [status, problem] =
+          typeof answer === 'number' ? [answer, null] : [204, answer ?? null]
+        const headers: Record<string, string | null> = {
+          'X-Embedded-Webapp-Proxy-Error': problem,
+          'WWW-Authenticate': wwwAuthenticate,
+        }
+        return { status, headers: { get: (name: string) => headers[name] ?? null } }
       })
     }
     const setInterval = (check: Listener, ms: number): number => {
@@ -134,7 +171,7 @@ describe('the script of the error page', () => {
     }
     runInNewContext(script, {
       document,
-      location: { href: '/proxy/grafana/', reload },
+      location: page,
       performance: { getEntriesByType: () => (visit ? [{ type: visit }] : []) },
       Date: { now: () => clock },
       fetch: fetchPage,
@@ -232,7 +269,7 @@ describe('the script of the error page', () => {
     'does not take an expired login for an app that is back (opens itself: %s)',
     async (opensItself) => {
       open('refused', 'id-1', 'navigate', opensItself)
-      answers = [401, 403, 'refused', 401]
+      answers = [401, 403, 'refused', 401, 401]
       for (const text of [
         'Please log in to Signal K again.',
         'Please log in to Signal K again.',
@@ -241,13 +278,29 @@ describe('the script of the error page', () => {
         await tick()
         expect(state.textContent).toBe(text)
       }
+      // Signal K would answer only with "Unauthorized", and this page would be gone.
+      click()
+      await settle()
+      expect(state.textContent).toBe('Please log in to Signal K again.')
       expect(reload).not.toHaveBeenCalled()
-      // Signal K then asks for the login.
+      // A web server in front of Signal K makes the browser ask for the login.
+      wwwAuthenticate = 'Basic'
       click()
       await settle()
       expect(reload).toHaveBeenCalledTimes(1)
     },
   )
+
+  it('goes on at the start page after a form could not be sent', async () => {
+    open('refused', 'id-1', 'navigate', false, '/proxy/nas/')
+    answers = [null, null]
+    await tick()
+    expect(state.textContent).toBe('It is ready now.')
+    click()
+    await settle()
+    expect(page.href).toBe('/proxy/nas/')
+    expect(reload).not.toHaveBeenCalled()
+  })
 
   it('forgets an old message while an app is still starting', async () => {
     open('refused', 'id-1')

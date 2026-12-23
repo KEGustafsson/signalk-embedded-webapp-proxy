@@ -60,6 +60,8 @@ display:grid;place-items:center;border-radius:0 0 14px 14px;background:rgba(20,3
 .ewp-home-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px}
 .ewp-title{flex:1;margin:0;font-size:24px;font-weight:700;line-height:1.3;color:inherit}
 .ewp>.ewp-message{margin:24px 24px 0}
+.ewp>.ewp-login{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0;border-radius:0}
+.ewp [tabindex="-1"]:focus{outline:none}
 .ewp-tiles{list-style:none;margin:0;padding:0;display:grid;gap:12px;
 grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))}
 .ewp-tile{display:flex;align-items:center;gap:14px;min-height:88px;padding:16px;border-radius:14px;

@@ -95,12 +95,12 @@ The list shows for each app whether it is ready. If it is not, it says why, for 
 
 While an app is open, a bar above it lets you:
 
-- **Switch to another app.** The last three apps keep running in the background, so switching back is instant and nothing you typed is lost.
+- **Switch to another app.** The three apps you used last keep running, so switching back to them is instant and nothing you typed is lost.
 - **Go back to the list** with **Apps**, or with the browser's Back button.
 - **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
 - **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser.
 
-If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it.
+If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return, it shows that app again.
 
 If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers. Only where opening the page a second time could do harm, for example in the middle of a login, it says that the app is ready and leaves the rest to you.
 
