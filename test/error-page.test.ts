@@ -391,26 +391,65 @@ describe('the script of the error page', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('names the app before it opens another one', async () => {
-    open('refused', 'id-1')
-    const text = 'Select \u201cTry again\u201d to see whether the app is back.'
+  describe('names the app before it opens another one', () => {
     const named = (name: string): string =>
       `\u201c${name}\u201d is at this address now. Select the button again to open it.`
-    answers = ['next: Pi', 'next: Pi', 'next: Pi', 'next: <b>', 'next: <b>']
-    await tick()
-    expect(state.textContent).toBe(text)
-    click()
-    await settle()
-    expect(state.textContent).toBe(named('Pi'))
-    await tick() // does not take it away
-    expect(state.textContent).toBe(named('Pi'))
-    click() // It is another one by now.
-    await settle()
-    expect(state.textContent).toBe(named('<b>'))
-    expect(reload).not.toHaveBeenCalled()
-    click()
-    await settle()
-    expect(reload).toHaveBeenCalledTimes(1)
+    const clickAfter = async (ms: number): Promise<void> => {
+      pass(ms)
+      click()
+      await settle()
+    }
+
+    it('and opens it after another click', async () => {
+      open('refused', 'id-1')
+      answers = ['next: Pi', 'next: Pi', 'next: Pi', 'next: <b>', 'next: <b>']
+      await tick()
+      expect(state.textContent).toBe('Select \u201cTry again\u201d to see whether the app is back.')
+      await clickAfter(0)
+      expect(state.textContent).toBe(named('Pi'))
+      await tick() // does not take it away
+      expect(state.textContent).toBe(named('Pi'))
+      await clickAfter(0) // It is another one by now.
+      expect(state.textContent).toBe(named('<b>'))
+      expect(reload).not.toHaveBeenCalled()
+      await clickAfter(1000)
+      expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    it('but not after a click that came before the user could read it', async () => {
+      open('refused', 'id-1')
+      answers = Array.from({ length: 6 }, () => 'next: Pi')
+      await clickAfter(0)
+      await clickAfter(200) // a double click
+      expect(state.textContent).toBe(named('Pi'))
+      await clickAfter(1000)
+      expect(reload).toHaveBeenCalledTimes(1)
+
+      open('refused', 'id-1')
+      const [slow, arrive] = later()
+      answers = [slow, 'next: Pi', 'next: Pi']
+      click()
+      await clickAfter(5000) // while it still says "Opening"
+      await arrive('next: Pi')
+      expect(state.textContent).toBe(named('Pi'))
+      expect(reload).not.toHaveBeenCalled()
+      await clickAfter(1000)
+      expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    it('and says so again after another message', async () => {
+      open('refused', 'id-1')
+      answers = ['next: Pi', new Error('offline'), 'next: Pi', new Error('offline'), 'next: Pi']
+      await clickAfter(0)
+      await tick()
+      expect(state.textContent).toBe('Signal K does not answer.')
+      await tick()
+      expect(state.textContent).toBe(named('Pi'))
+      await tick()
+      await clickAfter(0)
+      expect(state.textContent).toBe(named('Pi'))
+      expect(reload).not.toHaveBeenCalled()
+    })
   })
 
   it('shows another problem when there is one', async () => {
