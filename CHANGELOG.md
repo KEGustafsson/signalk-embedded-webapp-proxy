@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Where one Signal K server shows another, update the outer one first. Error
+  pages of the inner one ask regularly whether their app is back, and the outer
+  one makes sure that no other app gets these requests.
 - Embedded apps may show dialogs and start downloads. Before, buttons that ask
   for confirmation, such as "Delete", silently did nothing.
 - A device that does not accept the connection is given up on after

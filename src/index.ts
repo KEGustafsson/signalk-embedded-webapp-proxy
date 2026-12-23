@@ -1867,9 +1867,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             return
           }
           // The check of another server must only get to the app that its page
-          // came from, and not to one that has taken its place.
-          const isAstray = readForeignCheck(req)?.isFor(pair.appId) === false
-          if (isAstray || bound.some((id) => id !== pair.appId)) {
+          // came from, and not to one that has taken its place. It says so
+          // itself, whatever this browser has opened here since.
+          const foreignCheck = readForeignCheck(req)
+          const isForOther = foreignCheck
+            ? !foreignCheck.isFor(pair.appId)
+            : bound.some((id) => id !== pair.appId)
+          if (isForOther) {
             sendError(req, res, changedAnswer(currentApps[idx]!.name, pair.appId))
             return
           }
