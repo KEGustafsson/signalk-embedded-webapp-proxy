@@ -45,7 +45,7 @@ const AppPanel: React.FC = () => {
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
   const [closed, setClosed] = React.useState<string | null>(null)
-  const { current: currentKey, open, replace } = useNavigation()
+  const { current: currentKey, meant, open, replace } = useNavigation()
   const fullScreen = useFullScreen(root)
   const height = usePanelHeight(root, fullScreen.active)
 
@@ -67,7 +67,7 @@ const AppPanel: React.FC = () => {
     saveFirstApp(null)
   }, [apps, firstApp])
 
-  const { app: current, gone } = useOpenApp(apps, currentKey)
+  const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
 
   React.useEffect(() => {
     if (!gone) return
@@ -109,7 +109,8 @@ const AppPanel: React.FC = () => {
     const frame = frames.current.get(appKey(app))
     const list = await refresh()
     // The panel asks for the login. Until then, the app is best left as it is.
-    if (list === 'not-allowed') return
+    // And a newer request knows better than an outdated one.
+    if (list === 'not-allowed' || list === 'outdated') return
     // If another app has taken its place, the panel closes this one by itself.
     if (list !== 'failed' && !list.some((other) => appRef(other) === appRef(app))) return
     if (!frame || frames.current.get(appKey(app)) !== frame) return

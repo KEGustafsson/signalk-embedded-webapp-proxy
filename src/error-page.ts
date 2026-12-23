@@ -145,6 +145,9 @@ button:focus-visible{outline:3px solid #7fb2ff;outline-offset:2px}
 button{background:#7fb2ff;color:#0b1a2b}#state{color:#9fb0c0}}
 `
 
+/** Problems that end only when the user does something. */
+const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
+
 // Checks whether the app is back, for as long as the page is open: an app may be
 // started hours later. Then it opens the page again, or, if that is for the user
 // to decide, says that the app is ready. It also opens the page again to show
@@ -188,20 +191,32 @@ else{say('');if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)location.re
 }).catch(function(){if(!over)say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
 button.addEventListener('click',function(){say('Opening\\u2026');check(true)});
-if(['unusable-page','unknown-app','changed'].indexOf(code)<0)timer=setInterval(function(){
+if(${JSON.stringify(NOT_CHECKED)}.indexOf(code)<0)timer=setInterval(function(){
 if(running||document.hidden)return;
 running=true;check(false).then(function(){running=false})},5000);
 })();
 `
+
+const OPENS_ITSELF = ' data-opens-itself'
 
 /**
  * How the page may be opened again. After a form could not be sent, only from
  * the start page of the app: loading the page again would send the form twice.
  */
 function wayBack(req: IncomingMessage & { originalUrl?: string }, answer: ErrorAnswer): string {
-  if (req.method === 'GET') return answer.opensItself ? ' data-opens-itself' : ''
+  if (req.method === 'GET') return answer.opensItself ? OPENS_ITSELF : ''
   const start = /^\/[^?#]*?\/proxy\/[^/?#]+/.exec(req.originalUrl ?? '')?.[0]
   return start ? ` data-start="${escapeHtml(start)}/"` : ''
+}
+
+/** What the page does while it is open. */
+function outlook(answer: ErrorAnswer, back: string): string {
+  // Other settings are needed. With them, it is opened from the list of apps again.
+  const needsSettings = ['certificate', 'protocol'].includes(answer.code)
+  if (needsSettings || NOT_CHECKED.includes(answer.code)) return ''
+  return back === OPENS_ITSELF
+    ? '<p>It opens here by itself as soon as it is ready.</p>'
+    : '<p>This page tells you as soon as it is ready.</p>'
 }
 
 function renderPage(answer: ErrorAnswer, nonce: string, back: string): string {
@@ -211,7 +226,7 @@ function renderPage(answer: ErrorAnswer, nonce: string, back: string): string {
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
     `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"${back}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
-    `<ul>${advice}</ul><button id="retry" type="button">Try again</button>` +
+    `<ul>${advice}</ul>${outlook(answer, back)}<button id="retry" type="button">Try again</button>` +
     `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`
   )

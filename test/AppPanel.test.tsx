@@ -1,8 +1,18 @@
 import React from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import '@testing-library/jest-dom'
 import AppPanel from '../src/components/AppPanel'
 import type { AppInfo, AppStatus } from '../src/components/api'
+import { useOpenApp } from '../src/components/apps'
 
 const PLUGIN = '/plugins/signalk-embedded-webapp-proxy'
 const PAGE = '#/e/signalk_embedded_webapp_proxy'
@@ -190,7 +200,7 @@ describe('the list of apps', () => {
 
   it('leaves Ctrl+click to the browser, which opens a new tab', async () => {
     await renderPanel()
-    expect(tile('Grafana')).toHaveAttribute('href', addressOf('grafana'))
+    expect(tile('Grafana')).toHaveAttribute('href', addressOf('grafana&appId=id0'))
     expect(fireEvent.click(tile('Grafana'), { ctrlKey: true })).toBe(true)
     expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
   })
@@ -312,6 +322,25 @@ describe('when the settings are changed on another device', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Grafana was closed')
   })
 
+  it('does not judge by an outdated answer when it reloads an app', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    await wait(0)
+    const setSrc = jest.spyOn(HTMLIFrameElement.prototype, 'src', 'set')
+    let failLate: () => void = () => undefined
+    appsAnswer = () =>
+      new Promise((_, reject) => (failLate = () => reject(new Error('connection lost'))))
+    openMenu('Grafana')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
+    serve(APPS)
+    fireEvent(document, new Event('visibilitychange'))
+    await wait(0)
+    failLate()
+    await wait(0)
+    // It would have gone back to its start page.
+    expect(setSrc).not.toHaveBeenCalled()
+  })
+
   it('does not reload the app that the user has opened meanwhile at the same place', async () => {
     const [first, second] = ['old', 'new'].map((id) => ({
       index: 0,
@@ -398,6 +427,11 @@ describe('when the settings are changed on another device', () => {
     expect(reload).not.toHaveBeenCalled()
     expect(setSrc).not.toHaveBeenCalled()
     expect(screen.getByTitle('Grafana')).toBe(frame)
+
+    // No answer at all does not mean that the login is valid again.
+    appsAnswer = () => Promise.reject(new Error('offline'))
+    await wait(60_000)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
 
     serve(APPS)
     fireEvent(document, new Event('visibilitychange'))
@@ -600,6 +634,34 @@ describe('the page address', () => {
     await settle()
     expect(onHashChange).not.toHaveBeenCalled()
     window.removeEventListener('hashchange', onHashChange)
+  })
+
+  it('says in links which app was meant, but not in bookmarks', async () => {
+    goTo(addressOf('grafana&appId=id0/'))
+    await renderPanel()
+    expect(screen.getByTitle('Grafana')).toBeInTheDocument()
+    expect(window.location.href).toBe(`http://localhost${addressOf('grafana')}`)
+    cleanup()
+
+    // In the meantime, the name has been given to another app.
+    goTo(addressOf('grafana&appId=old'))
+    await renderPanel()
+    expect(document.querySelector('iframe')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('The app was closed because it was')
+    expect(window.location.href).toBe(`http://localhost${addressOf()}`)
+    fireEvent.click(tile('Grafana'))
+    expect(screen.getByTitle('Grafana')).toBeInTheDocument()
+  })
+
+  it('opens nothing before it is clear which app was meant', () => {
+    // React 16 draws the list before the panel knows that it is complete.
+    const { result, rerender } = renderHook(
+      ({ isReady }) => useOpenApp(APPS, 'grafana', isReady, 'old'),
+      { initialProps: { isReady: false } },
+    )
+    expect(result.current).toEqual({ app: undefined, gone: null })
+    rerender({ isReady: true })
+    expect(result.current).toMatchObject({ app: undefined, gone: { id: 'old' } })
   })
 
   it('is understood with the slash that newer servers add', async () => {
