@@ -1,6 +1,6 @@
 import type { Plugin, ServerAPI } from '@signalk/server-api'
 import type { IRouter, Request, Response } from 'express'
-import http, { type IncomingMessage, type Server } from 'http'
+import http, { type IncomingMessage, type Server, type ServerResponse } from 'http'
 import type { AddressInfo, Socket } from 'net'
 import { EventEmitter } from 'events'
 
@@ -1143,8 +1143,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         registeredGetHandlers.get('/apps')!({} as Request, res)
         return (res.json as jest.Mock).mock.calls[0][0][0].id as string
       }
-      const check = async (id: string, meanwhile = (): void => undefined): Promise<Response> => {
+      const check = async (
+        id: string,
+        meanwhile = (): void => undefined,
+        method = 'GET',
+      ): Promise<Response> => {
         const req = {
+          method,
           params: { appId: 'grafana' },
           url: '/login?code=only-once',
           headers: { 'x-embedded-webapp-proxy-app': id },
@@ -1173,6 +1178,19 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(errorBody(await check(readId()))).toMatchObject({ reason: 'refused' })
       })
 
+      it('only names the app when asked with HEAD', async () => {
+        await new Promise((resolve) => server.close(resolve))
+        const id = readId()
+        expect((await check(id, undefined, 'HEAD')).writeHead).toHaveBeenCalledWith(
+          204,
+          expect.anything(),
+        )
+        expect((await check('other', undefined, 'HEAD')).writeHead).toHaveBeenCalledWith(
+          409,
+          expect.anything(),
+        )
+      })
+
       it('is refused when the address leads to another app', async () => {
         const id = readId()
         plugin.start(oneApp({ appPath: 'grafana', url: 'http://localhost:9001' }), jest.fn())
@@ -1181,9 +1199,86 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(errorBody(res)).toMatchObject({ reason: 'changed' })
       })
 
+      it('waits for a slow app, and asks no other one', async () => {
+        const asked = jest.fn((_: IncomingMessage, res: ServerResponse) => void res.end())
+        const other = http.createServer(asked)
+        await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve))
+        const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}`
+        server.removeAllListeners('request')
+        server.on('request', (_, res: ServerResponse) => void setTimeout(() => res.end(), 4500))
+        plugin.start(
+          {
+            apps: [
+              { name: 'Slow', url, appPath: 'grafana' },
+              { name: 'Other', url: otherUrl },
+            ],
+          },
+          jest.fn(),
+        )
+        expect((await check(readId())).writeHead).toHaveBeenCalledWith(204, expect.anything())
+        expect(asked).not.toHaveBeenCalled()
+        other.close()
+      })
+
       it('tells nothing about an app that was changed in the meantime', async () => {
         const res = await check(readId(), () => void plugin.stop())
         expect(errorBody(res)).toMatchObject({ reason: 'not-started' })
+      })
+    })
+
+    describe('the address the panel opens', () => {
+      const apps = [
+        { name: 'Grafana', url: 'http://localhost:3000', appPath: 'grafana' },
+        { name: 'Node-RED', url: 'http://localhost:1880' },
+        { name: 'Node-RED again', url: 'http://localhost:1880' },
+      ]
+      let ids: string[]
+
+      beforeEach(() => {
+        plugin.start({ apps }, jest.fn())
+        plugin.registerWithRouter!(mockRouter)
+        const res = { json: jest.fn() } as unknown as Response
+        registeredGetHandlers.get('/apps')!({} as Request, res)
+        ids = ((res.json as jest.Mock).mock.calls[0][0] as { id: string }[]).map(({ id }) => id)
+      })
+
+      const open = (id: string, place: string, headers = {}): Response => {
+        const res = mockErrorResponse()
+        const req = { params: { id, place }, headers } as unknown as Request
+        registeredGetHandlers.get('/open/:id/:place')!(req, res)
+        return res
+      }
+      const leadsTo = (path: string): unknown[] => [
+        302,
+        expect.objectContaining({
+          Location: `/plugins/signalk-embedded-webapp-proxy/proxy/${path}/`,
+        }),
+      ]
+
+      it('leads to the app', () => {
+        expect(open(ids[0]!, 'grafana').writeHead).toHaveBeenCalledWith(...leadsTo('grafana'))
+        expect(open(ids[1]!, '1').writeHead).toHaveBeenCalledWith(...leadsTo('1'))
+        expect(open(ids[2]!, '2').writeHead).toHaveBeenCalledWith(...leadsTo('2'))
+      })
+
+      it('leads to the same app after a change of the order or the name', () => {
+        plugin.start({ apps: [apps[1], { ...apps[0], appPath: 'charts' }] }, jest.fn())
+        expect(open(ids[0]!, 'grafana').writeHead).toHaveBeenCalledWith(...leadsTo('charts'))
+        expect(open(ids[1]!, '1').writeHead).toHaveBeenCalledWith(...leadsTo('0'))
+      })
+
+      it('leads to no other app when it is gone', () => {
+        plugin.start({ apps: [{ ...apps[0], url: 'http://localhost:9000' }] }, jest.fn())
+        const res = open(ids[0]!, 'grafana')
+        expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
+        expect(errorBody(res)).toMatchObject({ reason: 'changed' })
+        const check = open(ids[0]!, 'grafana', { 'x-embedded-webapp-proxy-app': '' })
+        expect(errorBody(check)).toMatchObject({ reason: 'changed' })
+      })
+
+      it('waits for the plugin', () => {
+        void plugin.stop()
+        expect(errorBody(open(ids[0]!, 'grafana'))).toMatchObject({ reason: 'not-started' })
       })
     })
 

@@ -159,6 +159,15 @@ describe('routes', () => {
       expect((await check('')).status).toBe(204)
     })
 
+    it('is found by its identity', async () => {
+      start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
+      const [{ id }] = (await readApps()) as [{ id: string }]
+      const open = (id: string): Promise<globalThis.Response> =>
+        fetch(`${base}${PLUGIN}/open/${id}/0`, { redirect: 'manual' })
+      expect((await open(id)).headers.get('location')).toBe('/@signalk/freeboard-sk/')
+      expect((await open('old-id')).status).toBe(409)
+    })
+
     it('is also reachable at its proxy address', async () => {
       start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
       const response = await fetch(`${base}${PLUGIN}/proxy/0/`, { redirect: 'manual' })

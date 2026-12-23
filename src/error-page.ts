@@ -10,6 +10,8 @@ export const ERROR_HEADER = 'X-Embedded-Webapp-Proxy-Error'
  * one. The plugin answers a check itself. The app must not get it: a page
  * address may work only once, for example at the end of a login. And after a
  * change of the settings, the address can lead to another app.
+ *
+ * With HEAD, only the app at the address is checked, not whether it runs.
  */
 export const APP_HEADER = 'X-Embedded-Webapp-Proxy-App'
 
@@ -57,7 +59,7 @@ export function unusablePageAnswer(
     title: `${name} cannot be shown right now`,
     message: 'The app answered, but its page could not be prepared for showing it here.',
     advice: [
-      'Wait a moment. The page is tried again by itself.',
+      'Wait a moment, then try again.',
       'If this stays, turn off “Adjust the app’s links” in its settings.',
     ],
     appId,
@@ -140,40 +142,47 @@ body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
 // another problem to show. If opening it has not helped, it waits before it does
 // so again, because the app may be running and only this page of it fail.
 //
-// An error without a mark comes from a web server in front of Signal K.
-//
 // The page stays with its app. While the plugin restarts it waits, and when its
-// address leads to another app or none, it stops. An address without an app is
-// not checked at all: whatever is set up there later is for the user to open.
+// address leads to another app or none, it stops.
+//
+// "Try again" opens the page whether the app is back or not, so it only asks for
+// the app at this address (HEAD), which takes no time.
+//
+// Some pages are for the user to open again. An app that has answered may have
+// done what the address asks for, and at an address without an app, another one
+// may be set up later.
+//
+// An error without a mark comes from a web server in front of Signal K. A
+// redirect leads to its login page, which only the browser itself can open.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,asked=false,timer;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,timer;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
-var wait=visit&&visit.type!=='reload'?0:code==='unusable-page'?30000:10000;
+var wait=visit&&visit.type!=='reload'?0:10000;
 function say(text){if(state.textContent!==text)state.textContent=text}
 // Same colours as the panel around it, or as the device when opened on its own.
 function night(){
 try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catch(e){}
 return matchMedia('(prefers-color-scheme:dark)').matches}
 body.classList.toggle('night',night());
-function check(){
-if(running||document.hidden&&!asked)return;
-running=true;
+function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
-fetch(location.href,{cache:'no-store',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
+return fetch(location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
 if(!now&&r.status>=500)throw 0;
 if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(app&&now==='not-started')say('Signal K is still starting this plugin.');
-else if(asked)location.reload();
+else if(clicked)location.reload();
 else if(now===code){wait=0;say('')}
 else if(Date.now()-opened>=wait)location.reload();
-}).catch(function(){say('Signal K does not answer.')}).then(function(){clearTimeout(limit);running=asked=false});
+}).catch(function(){say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
-button.addEventListener('click',function(){say('Opening\\u2026');asked=true;check()});
-if(code!=='unknown-app')timer=setInterval(check,5000);
+button.addEventListener('click',function(){say('Opening\\u2026');check(true)});
+if(['unusable-page','unknown-app','changed'].indexOf(code)<0)timer=setInterval(function(){
+if(running||document.hidden)return;
+running=true;check(false).then(function(){running=false})},5000);
 })();
 `
 

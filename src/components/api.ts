@@ -38,8 +38,9 @@ export function appIdentity(app: AppInfo): string {
   return `${app.appPath ?? ''} ${app.id}`
 }
 
+/** Leads to this app only, even when another one has taken its place by now. */
 export function appUrl(app: AppInfo): string {
-  return app.localPath ?? `${PLUGIN_PATH}/proxy/${app.appPath ?? String(app.index)}/`
+  return app.localPath ?? `${PLUGIN_PATH}/open/${app.id}/${app.appPath ?? String(app.index)}`
 }
 
 /** The server answered, but does not let this user in. */

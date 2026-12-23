@@ -179,14 +179,14 @@ describe('the list of apps', () => {
   it('opens an app with one tap', async () => {
     await renderPanel()
     fireEvent.click(tile('Portainer'))
-    expect(screen.getByTitle('Portainer')).toHaveAttribute('src', `${PLUGIN}/proxy/portainer/`)
+    expect(screen.getByTitle('Portainer')).toHaveAttribute('src', `${PLUGIN}/open/id1/portainer`)
     expect(screen.queryByRole('heading', { name: 'Apps' })).not.toBeInTheDocument()
   })
 
   it('uses the position of an app that has no path of its own', async () => {
     await renderPanel()
     fireEvent.click(tile('Node-RED'))
-    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/proxy/2/`)
+    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/open/id2/2`)
   })
 
   it('leaves Ctrl+click to the browser, which opens a new tab', async () => {
@@ -233,7 +233,7 @@ describe('when the settings are changed on another device', () => {
     expect(window.location.hash).toBe(START)
 
     fireEvent.click(tile('Grafana'))
-    expect(screen.getByTitle('Grafana')).toHaveAttribute('src', `${PLUGIN}/proxy/1/`)
+    expect(screen.getByTitle('Grafana')).toHaveAttribute('src', `${PLUGIN}/open/id of Grafana/1`)
     await wait(0)
     fireEvent.click(screen.getByRole('button', { name: 'Apps' }))
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
@@ -293,16 +293,52 @@ describe('when the settings are changed on another device', () => {
     expect(screen.getByTitle('Grafana')).toBe(frame)
   })
 
-  it('looks for changes before it offers to reload the open app', async () => {
+  it('does not reload an app when another one has taken its place', async () => {
     await renderPanel(numbered(['Grafana', 'Portainer']))
     fireEvent.click(tile('Grafana'))
     await wait(0)
-    serve(numbered(['Portainer', 'Grafana']))
+    const reload = jest.fn()
+    const contentWindow = { location: { reload } }
+    Object.defineProperty(screen.getByTitle('Grafana'), 'contentWindow', { value: contentWindow })
+    const setSrc = jest.spyOn(HTMLIFrameElement.prototype, 'src', 'set')
+
+    // The change is not known yet when the user opens the menu, nor when they choose.
     openMenu('Grafana')
+    serve(numbered(['Portainer', 'Grafana']))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
     await wait(0)
-    expect(screen.queryByText('Reload this app')).not.toBeInTheDocument()
+    expect(reload).not.toHaveBeenCalled()
+    expect(setSrc).not.toHaveBeenCalled()
     expect(document.querySelector('iframe')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Grafana was closed')
+  })
+
+  it('keeps an app running when only its place in the list has changed', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Portainer'))
+    const frame = screen.getByTitle('Portainer')
+    const setAttribute = jest.spyOn(frame, 'setAttribute')
+    const [grafana, portainer, ...others] = APPS
+    serve([portainer!, grafana!, ...others].map((app, index) => ({ ...app, index })))
+    await wait(60_000)
+    expect(screen.getByTitle('Portainer')).toBe(frame)
+    expect(setAttribute).not.toHaveBeenCalledWith('src', expect.anything())
+  })
+
+  it('ignores an older problem that arrives late', async () => {
+    const answers: (() => void)[] = []
+    appsAnswer = () =>
+      new Promise((resolve) => {
+        const status = answers.length === 0 ? 401 : 500
+        answers.push(() => resolve({ ok: false, status }))
+      })
+    render(<AppPanel />)
+    await wait(15_000)
+    answers[1]!()
+    await wait(0)
+    answers[0]!()
+    await wait(0)
+    expect(screen.getByRole('alert')).toHaveTextContent('The apps could not be loaded')
   })
 
   it('forgets the chosen first app when another entry cannot be told apart from it', async () => {
@@ -386,7 +422,7 @@ describe('what is shown first', () => {
   it('opens the chosen first app also after a change of the order', async () => {
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
     await renderPanel([APPS[2]!, APPS[0]!].map((app, index) => ({ ...app, index })))
-    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/proxy/0/`)
+    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/open/id2/0`)
   })
 
   it('forgets a choice that fits two entries, and does not offer it for them', async () => {
@@ -501,6 +537,7 @@ describe('an open app', () => {
     })
     openMenu('Grafana')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
+    await settle()
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
@@ -516,7 +553,21 @@ describe('an open app', () => {
     const setSrc = jest.spyOn(HTMLIFrameElement.prototype, 'src', 'set')
     openMenu('Grafana')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
-    expect(setSrc).toHaveBeenCalledWith(`${PLUGIN}/proxy/grafana/`)
+    await settle()
+    expect(setSrc).toHaveBeenCalledWith(`${PLUGIN}/open/id0/grafana`)
+  })
+
+  it('shows the start page, which says what is wrong, when Signal K does not answer', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    await settle()
+    appsAnswer = () => Promise.reject(new Error('offline'))
+    const setSrc = jest.spyOn(HTMLIFrameElement.prototype, 'src', 'set')
+    openMenu('Grafana')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload this app' }))
+    await settle()
+    expect(setSrc).toHaveBeenCalledWith(`${PLUGIN}/open/id0/grafana`)
+    expect(screen.getByTitle('Grafana')).toBeInTheDocument()
   })
 })
 
@@ -529,7 +580,7 @@ describe('the menu', () => {
 
   it('offers the app in a browser tab of its own', () => {
     const item = screen.getByRole('menuitem', { name: 'Open in a new browser tab' })
-    expect(item).toHaveAttribute('href', `${PLUGIN}/proxy/grafana/`)
+    expect(item).toHaveAttribute('href', `${PLUGIN}/open/id0/grafana`)
     expect(item).toHaveAttribute('target', '_blank')
   })
 

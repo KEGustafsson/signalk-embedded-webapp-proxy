@@ -20,38 +20,43 @@ export function useApps(openApp: string | null): {
   apps: AppInfo[]
   state: LoadState
   retry: () => void
-  /** Reads the list again, and leaves the known one on screen until then. */
-  refresh: () => void
+  /** Reads the list again. Resolves to null if that is not possible right now. */
+  refresh: () => Promise<AppInfo[] | null>
   /** Resolves when the list is up to date after saving the settings. */
   reloadAfterRestart: () => Promise<void>
 } {
   const [apps, setApps] = React.useState<AppInfo[]>([])
   const [state, setState] = React.useState<LoadState>('loading')
   const [attempt, setAttempt] = React.useState(0)
+  const latest = React.useRef(0)
+
+  const load = React.useCallback(async (signal?: AbortSignal): Promise<AppInfo[] | null> => {
+    const request = ++latest.current
+    // A slow answer must not bring back an older list or problem.
+    const isOutdated = (): boolean => request !== latest.current || signal?.aborted === true
+    try {
+      const list = await fetchApps(signal)
+      if (isOutdated()) return list
+      // Keep the same list if nothing has changed, so that nothing is drawn again.
+      setApps((known) => (JSON.stringify(known) === JSON.stringify(list) ? known : list))
+      setState('ready')
+      return list
+    } catch (error) {
+      // Once there is a list, keep it: the server may just be restarting.
+      if (!isOutdated()) {
+        setState((now) => {
+          if (now === 'ready') return now
+          return error instanceof NotAllowedError ? 'not-allowed' : 'failed'
+        })
+      }
+      return null
+    }
+  }, [])
 
   React.useEffect(() => {
     const controller = new AbortController()
-    let latest = 0
     const update = (): void => {
-      if (document.hidden) return
-      const request = ++latest
-      fetchApps(controller.signal).then(
-        (list) => {
-          // A slow answer must not bring back an older list.
-          if (request !== latest || controller.signal.aborted) return
-          // Keep the same list if nothing has changed, so that nothing is drawn again.
-          setApps((known) => (JSON.stringify(known) === JSON.stringify(list) ? known : list))
-          setState('ready')
-        },
-        (error: unknown) => {
-          if (controller.signal.aborted) return
-          // Once there is a list, keep it: the server may just be restarting.
-          setState((now) => {
-            if (now === 'ready') return now
-            return error instanceof NotAllowedError ? 'not-allowed' : 'failed'
-          })
-        },
-      )
+      if (!document.hidden) void load(controller.signal)
     }
     update()
     const timer = setInterval(update, openApp === null ? INTERVAL_IN_LIST_MS : INTERVAL_IN_APP_MS)
@@ -61,26 +66,21 @@ export function useApps(openApp: string | null): {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', update)
     }
-  }, [openApp, attempt])
-
-  const refresh = React.useCallback(() => setAttempt((count) => count + 1), [])
+  }, [openApp, attempt, load])
 
   const retry = React.useCallback(() => {
     setState('loading')
-    refresh()
-  }, [refresh])
+    setAttempt((count) => count + 1)
+  }, [])
+
+  const refresh = React.useCallback(() => load(), [load])
 
   const reloadAfterRestart = React.useCallback(async () => {
-    for (let check = 1; ; check++) {
-      try {
-        setApps(await fetchApps())
-        return
-      } catch (error) {
-        if (check === RESTART_CHECKS) throw error
-      }
+    for (let check = 1; (await load()) === null; check++) {
+      if (check === RESTART_CHECKS) throw new Error('The plugin does not answer')
       await new Promise((resolve) => setTimeout(resolve, RESTART_CHECK_INTERVAL_MS))
     }
-  }, [])
+  }, [load])
 
   return { apps, state, retry, refresh, reloadAfterRestart }
 }
