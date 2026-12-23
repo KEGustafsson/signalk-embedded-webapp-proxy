@@ -1,6 +1,7 @@
 import * as http from 'http'
 import * as https from 'https'
 import { classifyError } from './reachability'
+import { readAddress, splitAddress } from './shared/address'
 import type { FailureReason } from './shared/failure'
 import type { FoundApp, InspectResult } from './shared/setup'
 
@@ -14,9 +15,6 @@ const REQUEST_TIMEOUT_MS = 5000
 const MAX_REDIRECTS = 5
 const MAX_PAGE_BYTES = 512 * 1024
 const MAX_ICON_BYTES = 256 * 1024
-
-// Ports that by convention speak https, so that is tried first.
-const HTTPS_PORTS = new Set(['443', '8443', '9443'])
 
 /** Where apps that are common on boats listen by default. */
 const COMMON_PORTS = [
@@ -130,23 +128,6 @@ export function findIconUrl(html: string, page: URL): URL {
 }
 
 /**
- * Read what a person typed as an address: `192.168.1.5:3000`, `nas.local`,
- * `:1880` and full addresses all work. Returns the addresses to try, in order.
- */
-export function readAddress(text: string): string[] {
-  const typed = text.trim()
-  const full = /^(https?):\/\/(.*)$/i.exec(typed)
-  // The other scheme comes second: people mix them up, and it costs nothing.
-  if (full) return [typed, `${full[1]!.toLowerCase() === 'https' ? 'http' : 'https'}://${full[2]!}`]
-  if (typed.includes('://')) return [typed]
-  const local = /^:?(\d{1,5})(\/.*)?$/.exec(typed)
-  const address = local ? `127.0.0.1:${local[1]!}${local[2] ?? ''}` : typed
-  const port = /^[^/]*:(\d+)(?:\/|$)/.exec(address)?.[1] ?? ''
-  const schemes = HTTPS_PORTS.has(port) ? ['https', 'http'] : ['http', 'https']
-  return schemes.map((scheme) => `${scheme}://${address}`)
-}
-
-/**
  * True for an address on the own network, where apps make their own
  * certificates. On the internet, a certificate that cannot be verified is a
  * warning sign, so there a person has to decide.
@@ -157,15 +138,29 @@ export function isOwnNetwork(host: string): boolean {
   return /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\.[\d.]+$/.test(host)
 }
 
-// More useful to report than the failure of the other scheme.
-const WEAK_REASONS = new Set<FailureReason>(['protocol', 'closed', 'refused', 'unknown'])
+/**
+ * How much a failure says about the app when http and https fail in different
+ * ways. Speaking no https says the least: perhaps nobody has asked for it.
+ */
+function weight(reason: FailureReason): number {
+  if (reason === 'protocol') return 0
+  return ['closed', 'refused', 'unknown'].includes(reason) ? 1 : 2
+}
+
+interface InspectOptions {
+  timeoutMs?: number
+  /** Accept a certificate that cannot be verified, wherever the app is. */
+  trust?: boolean
+}
 
 export async function inspectAddress(
   text: string,
   isAllowedHost: (host: string) => boolean,
-  timeoutMs?: number,
+  { timeoutMs, trust = false }: InspectOptions = {},
 ): Promise<InspectResult> {
-  let failure: FailureReason | undefined
+  let failure: { reason: FailureReason; address: string } | undefined
+  let refusesHttp: FoundApp | undefined
+  let speaksOnlyHttp = false
   for (const address of readAddress(text)) {
     const url = URL.canParse(address) ? new URL(address) : null
     if (
@@ -177,6 +172,12 @@ export async function inspectAddress(
     ) {
       return { ok: false, reason: 'invalid' }
     }
+    const fail = (reason: FailureReason): void => {
+      if (reason === 'protocol') speaksOnlyHttp = true
+      if (!failure || weight(reason) > weight(failure.reason)) {
+        failure = { reason, address: url.href }
+      }
+    }
     for (const allowSelfSigned of [false, true]) {
       try {
         const page = await fetchPage(url, {
@@ -184,39 +185,42 @@ export async function inspectAddress(
           maxBytes: MAX_PAGE_BYTES,
           ...(timeoutMs === undefined ? {} : { timeoutMs }),
         })
+        const app = describe(url, page, allowSelfSigned)
         if (page.status === 404) {
-          failure = 'no-page'
-          break
+          fail('no-page')
+        } else if (page.status === 400 && url.protocol === 'http:') {
+          // This is how a server says that it wants https. See if it does.
+          refusesHttp = app
+          fail('closed')
+        } else {
+          return { ok: true, app }
         }
-        // A server that wants https says so with "400 Bad Request".
-        if (page.status === 400 && url.protocol === 'http:') {
-          failure ??= 'closed'
-          break
-        }
-        return { ok: true, app: describe(url, page, allowSelfSigned) }
+        break
       } catch (error) {
         const reason = classifyError(error)
-        if (reason === 'certificate' && !allowSelfSigned && isOwnNetwork(url.hostname)) continue
-        if (failure === undefined || WEAK_REASONS.has(failure)) failure = reason
+        const mayTrust = trust || isOwnNetwork(url.hostname)
+        if (reason === 'certificate' && !allowSelfSigned && mayTrust) continue
+        fail(reason)
         break
       }
     }
   }
-  return { ok: false, reason: failure ?? 'unknown' }
+  if (refusesHttp && speaksOnlyHttp) return { ok: true, app: refusesHttp }
+  return { ok: false, ...(failure ?? { reason: 'unknown' }) }
 }
 
 function describe(typed: URL, page: Page, allowSelfSigned: boolean): FoundApp {
   const html = page.contentType.includes('html') ? page.body.toString('utf-8') : ''
-  // Follow a move from http to https, but keep the path a person typed: the
-  // page may have sent us to a login form.
-  const url = new URL(typed)
-  if (page.url.protocol !== url.protocol && page.url.hostname === url.hostname) {
-    url.protocol = page.url.protocol
-    url.port = page.url.port
+  // Follow a move from http to https, but keep the page a person typed: the
+  // app may have sent us to a login form.
+  const address = new URL(typed)
+  if (page.url.protocol !== address.protocol && page.url.hostname === address.hostname) {
+    address.protocol = page.url.protocol
+    address.port = page.url.port
   }
   return {
-    name: readTitle(html) || url.hostname,
-    url: url.href,
+    name: readTitle(html) || address.hostname,
+    ...splitAddress(address.href),
     allowSelfSigned,
     // An app that already knows its address behind this plugin must be left alone.
     rewritePaths: !html.includes('/plugins/signalk-embedded-webapp-proxy/proxy/'),
@@ -231,7 +235,15 @@ export async function findApps(
   const results = await Promise.all(
     COMMON_PORTS.filter((port) => !skipPorts.has(port)).map((port) => inspect(`127.0.0.1:${port}`)),
   )
-  return results.flatMap((result) => (result.ok ? [result.app] : []))
+  // A port can lead to another one, such as from http to https.
+  const found = new Map<string, FoundApp>()
+  for (const result of results) {
+    if (!result.ok) continue
+    const { port, protocol } = new URL(result.app.url)
+    if (skipPorts.has(Number(port || (protocol === 'https:' ? 443 : 80)))) continue
+    if (!found.has(result.app.url)) found.set(result.app.url, result.app)
+  }
+  return [...found.values()]
 }
 
 export interface AppIcon {

@@ -1,3 +1,6 @@
+import { readAddress, splitAddress } from '../shared/address'
+import { entryUrl, type AppEntry } from './api'
+
 /** The part of an address that tells apps apart. `localhost` is this device, like 127.0.0.1. */
 export function origin(url: string): string {
   try {
@@ -14,16 +17,24 @@ export function isSameDevice(a: string, b: string): boolean {
   return device(a) === device(b)
 }
 
+/** The address of an app with the page it opens first, like a person would type it. */
+export function fullAddress(entry: AppEntry): string {
+  const url = entryUrl(entry)
+  if (typeof entry.startPage !== 'string' || entry.startPage === '') return url
+  return `${url.replace(/\/+$/, '')}/${entry.startPage.replace(/^\/+/, '')}`
+}
+
 /**
- * What to save for a typed address when the app does not answer, so that its
+ * What to save for an address when the app does not answer, so that its
  * settings cannot be worked out. Null for something that is not an address.
  */
-export function uncheckedUrl(typed: string): string | null {
-  const address = typed.trim().replace(/^:?(?=\d+(\/|$))/, '127.0.0.1:')
-  if (address.startsWith('/')) return address
-  const url = address.includes('://') ? address : `http://${address}`
+export function uncheckedAddress(typed: string): { url: string; startPage?: string } | null {
+  const address = typed.trim()
+  if (address.startsWith('/')) return { url: address }
+  const full = readAddress(address)[0]!
   try {
-    return new URL(url).hostname ? url : null
+    const { protocol, hostname } = new URL(full)
+    return /^https?:$/.test(protocol) && hostname ? splitAddress(full) : null
   } catch {
     return null
   }

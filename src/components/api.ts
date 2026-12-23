@@ -71,8 +71,16 @@ function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> 
 }
 
 /** Work out the settings of the app at an address. */
-export function inspect(address: string): Promise<InspectResult> {
-  return post<InspectResult>('/inspect', { address })
+export async function inspect(
+  address: string,
+  { trust, signal }: { trust: boolean; signal: AbortSignal },
+): Promise<InspectResult> {
+  const result = await post<InspectResult>('/inspect', { address, trust }, signal)
+  if (!result.ok || !result.app.url.startsWith('/')) return result
+  // A webapp of this Signal K server. Whether it exists is best seen from here.
+  const { url } = result.app
+  const { status } = await fetch(url, { method: 'HEAD', signal })
+  return status === 404 ? { ok: false, reason: 'no-page', address: url } : result
 }
 
 /** Look for apps on the device Signal K runs on. */
@@ -84,6 +92,7 @@ export function findApps(signal: AbortSignal): Promise<FoundApp[]> {
 export interface AppEntry {
   name?: string
   url?: string
+  startPage?: string
   appPath?: string
   allowSelfSigned?: boolean
   rewritePaths?: boolean
@@ -127,14 +136,39 @@ export async function loadEntries(signal?: AbortSignal): Promise<AppEntry[]> {
 /** Somebody else has changed the apps since they were loaded. */
 export class ChangedElsewhereError extends Error {}
 
+const isSame = (a: AppEntry[], b: AppEntry[]): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** Read the settings again, to keep the others and not to overwrite somebody's changes. */
+async function loadUnchanged(loaded: AppEntry[]): Promise<PluginOptions> {
+  const options = await loadOptions()
+  if (!isSame(readEntries(options.configuration), loaded)) throw new ChangedElsewhereError()
+  return options
+}
+
 /** Save the apps. The server then restarts this plugin, and only this one. */
 export async function saveEntries(apps: AppEntry[], loaded: AppEntry[]): Promise<void> {
-  // Read again, to keep other settings and not to overwrite somebody's changes.
-  const options = await loadOptions()
-  if (JSON.stringify(readEntries(options.configuration)) !== JSON.stringify(loaded)) {
-    throw new ChangedElsewhereError()
-  }
+  const options = await loadUnchanged(loaded)
   await post('/config', { ...options, configuration: { ...options.configuration, apps } })
+}
+
+const SAVE_CHECKS = 10
+const SAVE_CHECK_INTERVAL_MS = 300
+
+/**
+ * Save the apps with the function of the server's plugin settings page, so that
+ * the page knows about it. The function does not say whether it worked.
+ */
+export async function saveEntriesWith(
+  save: (configuration: object) => void,
+  apps: AppEntry[],
+  loaded: AppEntry[],
+): Promise<void> {
+  const { configuration } = await loadUnchanged(loaded)
+  save({ ...configuration, apps })
+  for (let check = 1; !isSame(await loadEntries().catch(() => loaded), apps); check++) {
+    if (check === SAVE_CHECKS) throw new Error('The settings were not saved')
+    await new Promise((resolve) => setTimeout(resolve, SAVE_CHECK_INTERVAL_MS))
+  }
 }
 
 // This plugin, and the page it is shown in.

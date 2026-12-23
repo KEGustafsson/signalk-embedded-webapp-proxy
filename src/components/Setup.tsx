@@ -1,7 +1,9 @@
 import React from 'react'
 import { MAX_APPS } from '../shared/setup'
 import { AddApp } from './AddApp'
+import { fullAddress } from './address'
 import { ChangedElsewhereError, entryName, entryUrl, type AppEntry } from './api'
+import { Button } from './Button'
 import { EditApp } from './EditApp'
 import { AppBadge, Icon } from './icons'
 
@@ -15,19 +17,37 @@ interface SetupProps {
   onClose?: () => void
 }
 
+const TRUSTED =
+  ' Its certificate cannot be verified, but it is trusted from now on. You can change this under “More settings”.'
+
 /** Add, change, order and remove apps. Every change is saved right away. */
 export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
+  const root = React.useRef<HTMLDivElement>(null)
   const [apps, setApps] = React.useState<AppEntry[] | null>(null)
   const [view, setView] = React.useState<View>({ name: 'list' })
   const [removed, setRemoved] = React.useState<{ entry: AppEntry; index: number } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState('')
-  const [added, setAdded] = React.useState<AppEntry | null>(null)
+  /** What has just been saved, in words. */
+  const [done, setDone] = React.useState('')
+  const [attempt, setAttempt] = React.useState(0)
+  /** Where the keyboard focus goes next. The control that was used is often gone. */
+  const [focusOn, setFocusOn] = React.useState<string | null>(null)
+  const latestView = React.useRef(view)
+  latestView.current = view
+
+  React.useEffect(() => {
+    if (focusOn === null) return
+    root.current?.querySelector<HTMLElement>(focusOn)?.focus()
+    setFocusOn(null)
+  }, [focusOn])
 
   React.useEffect(() => {
     const controller = new AbortController()
+    setProblem('')
     load(controller.signal).then(
       (list) => {
+        if (controller.signal.aborted) return
         setApps(list)
         if (list.length === 0) setView({ name: 'add' })
       },
@@ -36,14 +56,14 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
       },
     )
     return () => controller.abort()
-    // Only once: later changes come from this screen itself.
-  }, [])
+    // Not again after a change: that comes from this screen itself.
+  }, [attempt])
 
   /** Resolves to whether the change was saved. */
   const change = async (next: AppEntry[]): Promise<boolean> => {
     setBusy(true)
     setProblem('')
-    setAdded(null)
+    setDone('')
     try {
       await save(next, apps ?? [])
       setApps(next)
@@ -66,9 +86,20 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
 
   const goTo = (next: View): void => {
     setRemoved(null)
-    setAdded(null)
+    setDone('')
     setProblem('')
     setView(next)
+    setFocusOn('h1')
+  }
+
+  /** Save one app, and return to the list unless the user has already gone on. */
+  const saveApp = async (next: AppEntry[], entry: AppEntry, before?: AppEntry): Promise<void> => {
+    if (!(await change(next)) || latestView.current !== view) return
+    goTo({ name: 'list' })
+    const isNews = !before?.allowSelfSigned || entryUrl(before) !== entryUrl(entry)
+    setDone(
+      `${entryName(entry)} was ${before ? 'changed' : 'added'}.${entry.allowSelfSigned && isNews ? TRUSTED : ''}`,
+    )
   }
 
   const message = problem && (
@@ -78,24 +109,27 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
   )
 
   if (!apps) {
-    return <div className="ewp-setup">{message || <p role="status">Loading…</p>}</div>
+    return (
+      <Screen title="Your apps" onBack={onClose} rootRef={root}>
+        {message || <p role="status">Loading…</p>}
+        {message && (
+          <Button className="ewp-primary" onClick={() => setAttempt(attempt + 1)}>
+            Try again
+          </Button>
+        )}
+      </Screen>
+    )
   }
 
   if (view.name === 'add') {
     return (
-      <Screen title="Add an app" onBack={apps.length > 0 ? () => goTo({ name: 'list' }) : onClose}>
+      <Screen
+        title="Add an app"
+        onBack={apps.length > 0 ? () => goTo({ name: 'list' }) : onClose}
+        rootRef={root}
+      >
         {message}
-        <AddApp
-          apps={apps}
-          busy={busy}
-          onAdd={(entry) =>
-            void change([...apps, entry]).then((saved) => {
-              if (!saved) return
-              goTo({ name: 'list' })
-              setAdded(entry)
-            })
-          }
-        />
+        <AddApp apps={apps} busy={busy} onAdd={(entry) => void saveApp([...apps, entry], entry)} />
       </Screen>
     )
   }
@@ -104,17 +138,17 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
   if (view.name === 'edit' && edited) {
     const others = apps.filter((_, index) => index !== view.index)
     return (
-      <Screen title={entryName(edited)} onBack={() => goTo({ name: 'list' })}>
+      <Screen title={entryName(edited)} onBack={() => goTo({ name: 'list' })} rootRef={root}>
         {message}
         <EditApp
           entry={edited}
           others={others}
           busy={busy}
           onSave={(entry) =>
-            void change(apps.map((app, index) => (index === view.index ? entry : app))).then(
-              (saved) => {
-                if (saved) goTo({ name: 'list' })
-              },
+            void saveApp(
+              apps.map((app) => (app === edited ? entry : app)),
+              entry,
+              edited,
             )
           }
         />
@@ -126,36 +160,42 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
     const next = [...apps]
     next.splice(to, 0, ...next.splice(from, 1))
     setRemoved(null)
-    void change(next)
+    void change(next).then((saved) => {
+      if (saved) setFocusOn(`[data-row="${String(to)}"] [data-do="${to < from ? 'up' : 'down'}"]`)
+    })
+  }
+
+  const remove = (entry: AppEntry, index: number): void =>
+    void change(apps.filter((app) => app !== entry)).then((saved) => {
+      if (!saved) return
+      setRemoved({ entry, index })
+      setFocusOn('.ewp-undo button')
+    })
+
+  const bringBack = ({ entry, index }: { entry: AppEntry; index: number }): void => {
+    const next = [...apps]
+    next.splice(index, 0, entry)
+    void change(next).then((saved) => {
+      if (!saved) return
+      setRemoved(null)
+      setFocusOn(`[data-row="${String(index)}"] [data-do="remove"]`)
+    })
   }
 
   return (
-    <Screen title="Your apps" onBack={onClose}>
+    <Screen title="Your apps" onBack={onClose} rootRef={root}>
       {message}
-      {added && (
+      {done && (
         <div className="ewp-message" role="status">
-          {entryName(added)} was added.
-          {added.allowSelfSigned &&
-            ' Its certificate cannot be verified. It is trusted because the app is on your own network.'}
+          {done}
         </div>
       )}
       {removed && (
         <div className="ewp-message ewp-undo" role="status">
           {entryName(removed.entry)} was removed.
-          <button
-            type="button"
-            className="ewp-button"
-            disabled={busy}
-            onClick={() => {
-              const next = [...apps]
-              next.splice(removed.index, 0, removed.entry)
-              void change(next).then((saved) => {
-                if (saved) setRemoved(null)
-              })
-            }}
-          >
+          <Button inactive={busy} onClick={() => bringBack(removed)}>
             Undo
-          </button>
+          </Button>
         </div>
       )}
       {apps.length > 0 ? (
@@ -163,56 +203,47 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
           {apps.map((entry, index) => {
             const name = entryName(entry)
             return (
-              <li key={`${String(index)} ${name}`} className="ewp-row">
+              <li key={`${String(index)} ${name}`} className="ewp-row" data-row={index}>
                 <AppBadge name={name} icon={entry.icon} />
                 <span className="ewp-row-text">
                   <span className="ewp-row-name">{name}</span>
                   <span className="ewp-row-address">
-                    {entryUrl(entry).startsWith('/') ? 'Signal K webapp' : entryUrl(entry)}
+                    {entryUrl(entry).startsWith('/') ? 'Signal K webapp' : fullAddress(entry)}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  className="ewp-button"
+                <Button
+                  data-do="up"
                   aria-label={`Move ${name} up`}
                   title="Move up"
-                  disabled={busy || index === 0}
+                  inactive={busy || index === 0}
                   onClick={() => move(index, index - 1)}
                 >
                   <Icon name="up" />
-                </button>
-                <button
-                  type="button"
-                  className="ewp-button"
+                </Button>
+                <Button
+                  data-do="down"
                   aria-label={`Move ${name} down`}
                   title="Move down"
-                  disabled={busy || index === apps.length - 1}
+                  inactive={busy || index === apps.length - 1}
                   onClick={() => move(index, index + 1)}
                 >
                   <Icon name="down" />
-                </button>
-                <button
-                  type="button"
-                  className="ewp-button"
+                </Button>
+                <Button
                   aria-label={`Change ${name}`}
-                  disabled={busy}
+                  inactive={busy}
                   onClick={() => goTo({ name: 'edit', index })}
                 >
                   Change
-                </button>
-                <button
-                  type="button"
-                  className="ewp-button"
+                </Button>
+                <Button
+                  data-do="remove"
                   aria-label={`Remove ${name}`}
-                  disabled={busy}
-                  onClick={() =>
-                    void change(apps.filter((_, other) => other !== index)).then((saved) => {
-                      if (saved) setRemoved({ entry, index })
-                    })
-                  }
+                  inactive={busy}
+                  onClick={() => remove(entry, index)}
                 >
                   Remove
-                </button>
+                </Button>
               </li>
             )
           })}
@@ -220,15 +251,14 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
       ) : (
         <p>No apps yet.</p>
       )}
-      <button
-        type="button"
-        className="ewp-button ewp-primary"
-        disabled={busy || apps.length >= MAX_APPS}
+      <Button
+        className="ewp-primary"
+        inactive={busy || apps.length >= MAX_APPS}
         onClick={() => goTo({ name: 'add' })}
       >
         <Icon name="plus" />
         Add an app
-      </button>
+      </Button>
       {apps.length >= MAX_APPS && (
         <p className="ewp-hint">There is room for {MAX_APPS} apps. Remove one to add another.</p>
       )}
@@ -239,18 +269,21 @@ export const Setup: React.FC<SetupProps> = ({ load, save, onClose }) => {
 const Screen: React.FC<{
   title: string
   onBack: (() => void) | undefined
+  rootRef: React.Ref<HTMLDivElement>
   children: React.ReactNode
-}> = ({ title, onBack, children }) => (
-  <div className="ewp-setup">
+}> = ({ title, onBack, rootRef, children }) => (
+  <div className="ewp-setup" ref={rootRef}>
     <div className="ewp-setup-inner">
       <div className="ewp-home-head">
         {onBack && (
-          <button type="button" className="ewp-button" onClick={onBack}>
+          <Button onClick={onBack}>
             <Icon name="back" />
             Back
-          </button>
+          </Button>
         )}
-        <h1 className="ewp-title">{title}</h1>
+        <h1 className="ewp-title" tabIndex={-1} data-focus>
+          {title}
+        </h1>
       </div>
       {children}
     </div>

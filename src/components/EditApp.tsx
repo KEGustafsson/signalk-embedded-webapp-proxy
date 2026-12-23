@@ -1,9 +1,10 @@
 import React from 'react'
-import type { FailureReason } from '../shared/failure'
-import { isSameDevice, uncheckedUrl } from './address'
+import { fullAddress, isSameDevice, uncheckedAddress } from './address'
 import { entryUrl, inspect, type AppEntry } from './api'
 import { isAppPathTaken } from './appPath'
-import { Problem } from './Problem'
+import { Button } from './Button'
+import { useLifetime } from './lifetime'
+import { Problem, type AddressProblem } from './Problem'
 
 interface EditAppProps {
   entry: AppEntry
@@ -17,13 +18,15 @@ const LINK_NAME = /^[a-zA-Z][a-zA-Z0-9-]{0,63}$/
 /** Change one app. A new address is checked, and its settings are worked out again. */
 export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave }) => {
   const [draft, setDraft] = React.useState(entry)
+  const [address, setAddress] = React.useState(fullAddress(entry))
   const [seconds, setSeconds] = React.useState(String((entry.timeout ?? 0) / 1000))
   const [checking, setChecking] = React.useState(false)
-  const [problem, setProblem] = React.useState<FailureReason | 'invalid' | null>(null)
+  const [problem, setProblem] = React.useState<AddressProblem | null>(null)
+  const lifetime = useLifetime()
 
   const set = (change: Partial<AppEntry>): void => setDraft({ ...draft, ...change })
-  const isSignalK = entryUrl(draft).trim().startsWith('/')
-  const link = draft.appPath?.trim() ?? ''
+  const isSignalK = address.trim().startsWith('/')
+  const link = String(draft.appPath ?? '').trim()
   const linkProblem =
     link !== '' && !LINK_NAME.test(link)
       ? 'Use letters, digits and hyphens, and start with a letter.'
@@ -32,49 +35,73 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
         : ''
   const timeout = Math.round(Number(seconds.replace(',', '.')) * 1000)
   const timeoutProblem = Number.isFinite(timeout) && timeout >= 0 ? '' : 'Type a number.'
+  // A problem from the settings file must be visible from the start.
+  const [more, setMore] = React.useState(linkProblem !== '' || timeoutProblem !== '')
 
-  const complete = (change: Partial<AppEntry> = {}): AppEntry => {
-    const { appPath: _appPath, icon, ...rest } = { ...draft, ...change }
-    // The icon was found together with the old address.
-    const keepsIcon = icon !== undefined && entryUrl(draft) === entryUrl(entry)
+  /** Without a new address, the page to open first and the icon stay. */
+  const complete = (moved?: AppEntry): AppEntry => {
+    const { appPath: _appPath, icon, startPage, ...rest } = draft
     return {
       ...rest,
       timeout,
       ...(link ? { appPath: link } : {}),
-      ...(keepsIcon ? { icon } : {}),
+      ...(moved ?? {
+        ...(startPage === undefined ? {} : { startPage }),
+        ...(icon === undefined ? {} : { icon }),
+      }),
     }
   }
 
-  const save = async (): Promise<void> => {
+  const isTouched = (field: 'allowSelfSigned' | 'rewritePaths'): boolean =>
+    (draft[field] ?? false) !== (entry[field] ?? false)
+
+  const save = async (trust = false): Promise<void> => {
     setProblem(null)
-    if (entryUrl(draft) === entryUrl(entry)) {
+    if (address.trim() === fullAddress(entry)) {
       onSave(complete())
       return
     }
+    const { signal } = lifetime.current
+    const trusts = isTouched('allowSelfSigned') && draft.allowSelfSigned === true
     setChecking(true)
     try {
-      const result = await inspect(entryUrl(draft))
+      const result = await inspect(address, { trust: trust || trusts, signal })
+      if (signal.aborted) return
       if (result.ok) {
-        const { url, allowSelfSigned, rewritePaths } = result.app
-        onSave(complete({ url, allowSelfSigned, rewritePaths }))
-      } else setProblem(result.reason)
+        const { name: _name, ...found } = result.app
+        // What the user has chosen counts more than what was found. It still
+        // does after a move, unless the app says that it must be left alone.
+        const wasElsewhere = /^https?:/i.test(entryUrl(entry))
+        const keepsLinks = isTouched('rewritePaths') || (wasElsewhere && found.rewritePaths)
+        onSave(
+          complete({
+            ...found,
+            allowSelfSigned: isTouched('allowSelfSigned')
+              ? draft.allowSelfSigned === true
+              : found.allowSelfSigned,
+            rewritePaths: keepsLinks ? draft.rewritePaths === true : found.rewritePaths,
+          }),
+        )
+      } else setProblem(result)
     } catch {
-      setProblem('unknown')
+      if (!signal.aborted) setProblem({ reason: 'unknown' })
     } finally {
-      setChecking(false)
+      if (!signal.aborted) setChecking(false)
     }
   }
 
   const saveUnchecked = (): void => {
-    const url = uncheckedUrl(entryUrl(draft))
-    if (url === null) {
-      setProblem('invalid')
+    const place = uncheckedAddress(problem?.address ?? address)
+    if (place === null) {
+      setProblem({ reason: 'invalid' })
       return
     }
     // Trust in a certificate that cannot be verified was given to the old device.
-    const keepsTrust = !entry.allowSelfSigned || isSameDevice(url, entryUrl(entry))
-    onSave(complete({ url, allowSelfSigned: keepsTrust && draft.allowSelfSigned === true }))
+    const keepsTrust = isTouched('allowSelfSigned') || isSameDevice(place.url, entryUrl(entry))
+    onSave(complete({ ...place, allowSelfSigned: keepsTrust && draft.allowSelfSigned === true }))
   }
+
+  const inactive = busy || checking
 
   return (
     <form
@@ -95,21 +122,24 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
         <span className="ewp-label">Address</span>
         <input
           className="ewp-input"
-          value={entryUrl(draft)}
-          onChange={(event) => set({ url: event.target.value })}
+          value={address}
+          onChange={(event) => {
+            setAddress(event.target.value)
+            setProblem(null)
+          }}
           inputMode="url"
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
         />
       </label>
-      <details>
+      <details open={more} onToggle={(event) => setMore(event.currentTarget.open)}>
         <summary>More settings</summary>
         <label className="ewp-field">
           <span className="ewp-label">Name in links</span>
           <input
             className="ewp-input"
-            value={draft.appPath ?? ''}
+            value={String(draft.appPath ?? '')}
             onChange={(event) => set({ appPath: event.target.value })}
             aria-invalid={linkProblem !== ''}
             autoCapitalize="none"
@@ -161,24 +191,27 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
           </>
         )}
       </details>
-      {problem && <Problem reason={problem} />}
+      {problem && <Problem reason={problem.reason} />}
       <div className="ewp-actions">
-        <button
+        <Button
           type="submit"
-          className="ewp-button ewp-primary"
-          disabled={busy || checking || linkProblem !== '' || timeoutProblem !== ''}
+          className="ewp-primary"
+          inactive={inactive}
+          disabled={linkProblem !== '' || timeoutProblem !== ''}
         >
           {checking ? 'Checking…' : 'Save'}
-        </button>
-        {problem && problem !== 'invalid' && (
-          <button
-            type="button"
-            className="ewp-button"
-            disabled={busy || checking}
-            onClick={saveUnchecked}
-          >
-            Save anyway
-          </button>
+        </Button>
+        {problem?.reason === 'certificate' ? (
+          <Button inactive={inactive} onClick={() => void save(true)}>
+            Trust it and save
+          </Button>
+        ) : (
+          problem &&
+          problem.reason !== 'invalid' && (
+            <Button inactive={inactive} onClick={saveUnchecked}>
+              Save anyway
+            </Button>
+          )
         )}
       </div>
     </form>

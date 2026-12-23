@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings are kept.
 - Adding an app needs only its address. The plugin works out the protocol,
   whether to adjust links, and the name. Apps on your own network may use a
-  certificate that cannot be verified; for other addresses you decide.
+  certificate that cannot be verified; for other addresses you are asked.
+- The address of any page of an app can be used, such as a Grafana dashboard.
+  The app then opens with that page. In the settings file, it is `startPage`.
 - Apps on the same device and the other webapps of the Signal K server are
   offered for adding with one tap.
 - A webapp of the Signal K server can be opened directly instead of through
