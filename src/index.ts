@@ -1779,28 +1779,30 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           // an explicit narrowing because Request has extra methods.
           stripInvalidHeaders(req)
           const appId = firstHeaderValue(req.params['appId'])
+          const boundTo = takeAppCookie(req)
+          // The page then notices when another app takes the place.
+          const meant = boundTo === undefined ? {} : { appId: boundTo }
           if (!started) {
-            sendError(req, res, NOT_STARTED_ANSWER)
+            sendError(req, res, { ...NOT_STARTED_ANSWER, ...meant })
             return
           }
           const idx = resolveAppIndex(appId, currentApps)
           const pair = idx >= 0 && idx < proxies.length ? proxies[idx] : undefined
           if (!pair) {
-            sendError(req, res, unknownAppAnswer(appId))
+            sendError(req, res, { ...unknownAppAnswer(appId), ...meant })
             return
           }
           const meantFor = req.headers?.[APP_HEADER.toLowerCase()]
           if (meantFor !== undefined) {
-            // "Try again" where it is not known which app was meant, or where it
-            // is another one now. The user wants what is here from now on.
-            if (req.method === 'HEAD' && !meantFor) {
+            // "Try again" after the page has said that this is another app now.
+            // The user wants that one from now on.
+            if (req.method === 'HEAD' && !meantFor && boundTo !== undefined) {
               const id = appIdentity(currentApps[idx]!)
               res.setHeader('Set-Cookie', appCookie(req, appId, id))
             }
             answerCheck(req, res, idx, String(meantFor))
             return
           }
-          const boundTo = takeAppCookie(req)
           if (boundTo !== undefined && boundTo !== pair.appId) {
             sendError(req, res, CHANGED_ANSWER)
             return

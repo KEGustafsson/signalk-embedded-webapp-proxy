@@ -34,9 +34,22 @@ export function appRef(app: AppInfo): string {
   return `${appKey(app)} ${app.id}`
 }
 
-/** Finds an app again wherever it is in the list, but not another one in its place. */
+/** For a browser that remembers an app: it can be anywhere in the list later. */
 export function appIdentity(app: AppInfo): string {
-  return `${app.appPath ?? ''} ${app.addressId}`
+  return `${app.appPath ?? ''} ${app.addressId} ${app.id}`
+}
+
+/**
+ * The apps that a remembered identity can mean. When the way to reach the app
+ * has been changed, those are the apps with the same name in links and address.
+ * If there is more than one, nobody can tell which one was meant.
+ */
+export function remembered(apps: AppInfo[], identity: string | null): AppInfo[] {
+  if (identity === null) return []
+  const same = apps.filter((app) => appIdentity(app) === identity)
+  if (same.length > 0) return same
+  const place = (text: string): string => text.slice(0, text.lastIndexOf(' '))
+  return apps.filter((app) => place(appIdentity(app)) === place(identity))
 }
 
 /** Leads to this app only, even when another one has taken its place by now. */
