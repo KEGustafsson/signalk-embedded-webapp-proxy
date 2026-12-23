@@ -9,10 +9,11 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   CHANGED_ANSWER,
   changedAnswer,
-  limitCheckAnswer,
   CHECK_PATH,
+  PAGE_MARK,
   NOT_STARTED_ANSWER,
   readCheck,
+  readForeignCheck,
   sendError,
   sendReady,
   type Check,
@@ -445,7 +446,8 @@ function stripInvalidHeaders(req: IncomingMessage): void {
  * When the panel opens an app, a cookie says which app the pages at its place
  * belong to. The check that `/open` makes then also holds for the next request,
  * and for what a page sends later, when its place can have been given to another
- * app. A place that was opened without the panel has no such cookie.
+ * app. A place that was opened without the panel has no such cookie, unless it
+ * shows an error page of another server with this plugin.
  *
  * Browsers share cookies between all ports of a host, and an embedded app can be
  * a Signal K server with this plugin, too. Each one has names of its own.
@@ -1541,7 +1543,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
               proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
-                limitCheckAnswer(req, proxyRes.headers)
+                if (readForeignCheck(req)?.again === false) {
+                  delete proxyRes.headers['www-authenticate']
+                }
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {
@@ -1574,29 +1578,39 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                       appConfig.path,
                     )
                   }
+                }
 
-                  // HTML responses get the rewrite script injected (and any
-                  // upstream CSP nonce-patched rather than stripped, so the
-                  // proxied app keeps its own XSS containment). Everything else
-                  // streams straight through. rewriteHtmlResponse fails safe
-                  // (502/503 or a pass-through) on decode/size/charset issues.
-                  if (ct.includes('text/html')) {
-                    rewriteHtmlResponse(proxyRes, res, {
-                      rewriteScript,
-                      proxyPathPrefix,
-                      appBasePath: appConfig.path,
-                      logError: logProblem,
-                      refuse: (status, error) => {
-                        logProblem(error)
-                        sendError(
-                          req,
-                          res,
-                          unusablePageAnswer(appConfig.name, appId, status, error),
-                        )
-                      },
-                    })
-                    return
-                  }
+                // An error page of another Signal K server. It stays open and
+                // asks about its app, so its place is bound to that server. This
+                // replaces no binding: a request with another one does not get
+                // here. Browsers send it even when another site leads here,
+                // except with a form.
+                if (proxyRes.headers[PAGE_MARK] && (req.method === 'GET' || isFromHere(req))) {
+                  proxyRes.headers['set-cookie'] = [
+                    ...(proxyRes.headers['set-cookie'] ?? []),
+                    ...placesOf(firstHeaderValue((req as Request).params['appId']), appConfig).map(
+                      (place) => bindingCookie(req, place, appId),
+                    ),
+                  ]
+                }
+
+                // HTML responses get the rewrite script injected (and any
+                // upstream CSP nonce-patched rather than stripped, so the
+                // proxied app keeps its own XSS containment). Everything else
+                // streams straight through. rewriteHtmlResponse fails safe
+                // (502/503 or a pass-through) on decode/size/charset issues.
+                if (enableRewrite && ct.includes('text/html')) {
+                  rewriteHtmlResponse(proxyRes, res, {
+                    rewriteScript,
+                    proxyPathPrefix,
+                    appBasePath: appConfig.path,
+                    logError: logProblem,
+                    refuse: (status, error) => {
+                      logProblem(error)
+                      sendError(req, res, unusablePageAnswer(appConfig.name, appId, status, error))
+                    },
+                  })
+                  return
                 }
 
                 streamThrough(proxyRes, res)
@@ -1857,7 +1871,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             answerCheck(req, res, idx, check)
             return
           }
-          if (bound.some((id) => id !== pair.appId)) {
+          // The check of another server must not get to an app that may have
+          // taken its place. Its page is bound, unless the browser takes no
+          // cookies. Then the page opens after a click, but not by itself.
+          const isAstray = bound.length === 0 && readForeignCheck(req) !== undefined
+          if (isAstray || bound.some((id) => id !== pair.appId)) {
             sendError(req, res, changedAnswer(currentApps[idx]!.name, pair.appId))
             return
           }
