@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'crypto'
-import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'http'
+import type { IncomingMessage, ServerResponse } from 'http'
 import { FAILURE_TEXT, type FailureReason } from './shared/failure'
 
 /**
@@ -72,45 +72,26 @@ export function readCheck(req: RoutedRequest): Check | undefined {
   }
 }
 
-/** Marks an answer of the plugin to a check. */
-const CHECK_ANSWER = 'x-ewp-check'
-
-/** What a page needs of the answer to its check: whether to log in, and the text. */
-const CHECK_HEADERS = [
-  CHECK_ANSWER,
-  'content-type',
-  'content-length',
-  'content-encoding',
-  'transfer-encoding',
-  'cache-control',
-  'location',
-]
+/**
+ * Whether this is the check of a page that another server has made. It is just a
+ * request for an app here, and only the user may make the browser ask for a
+ * password with it (again).
+ */
+export function readForeignCheck(req: RoutedRequest): { again: boolean } | undefined {
+  const [path, query] = (req.originalUrl ?? '').split('?', 2)
+  if (!path?.endsWith(`/${CHECK_PATH}`)) return undefined
+  return { again: new URLSearchParams(query).has('again') }
+}
 
 /**
- * An app can get the check of another server, for which this is just a request.
- * Nobody has asked for the answer, and it may be another app that gives it now.
- * So it must not change anything in the browser, nor make it ask for a password
- * before the user has clicked. Only Signal K may renew its login, as it does
- * with any answer.
+ * Marks an error page. A server in between then remembers which app the page came
+ * from, so that its checks cannot get to another one.
  */
-export function limitCheckAnswer(req: RoutedRequest, headers: IncomingHttpHeaders): void {
-  const [path, query] = (req.originalUrl ?? '').split('?', 2)
-  if (req.method !== 'GET' || !path?.endsWith(`/${CHECK_PATH}`)) return
-  const needed = new Set(CHECK_HEADERS)
-  if (headers[CHECK_ANSWER]) needed.add('set-cookie')
-  if (new URLSearchParams(query).has('again')) needed.add('www-authenticate')
-  for (const name of Object.keys(headers)) {
-    if (!needed.has(name)) delete headers[name]
-  }
-}
+export const PAGE_MARK = 'x-ewp-page'
 
 /** The app is back, or, after "Try again", still the same. */
 export function sendReady(req: IncomingMessage, res: ServerResponse): void {
-  res.writeHead(200, {
-    'Content-Type': 'application/json',
-    'Cache-Control': 'no-store',
-    [CHECK_ANSWER]: '1',
-  })
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify({ ready: true, proof: locate(req)?.proof }))
 }
 
@@ -390,14 +371,9 @@ function renderPage(
 export function sendError(req: IncomingMessage, res: ServerResponse, answer: ErrorAnswer): void {
   const headers = { 'Cache-Control': 'no-store' }
   if (!isPageLoad(req)) {
+    res.writeHead(answer.status, { ...headers, 'Content-Type': 'application/json' })
     const place = locate(req)
-    const isCheck = place?.rest === `/${CHECK_PATH}`
-    const proof = isCheck ? { proof: place.proof } : {}
-    res.writeHead(answer.status, {
-      ...headers,
-      'Content-Type': 'application/json',
-      ...(isCheck ? { [CHECK_ANSWER]: '1' } : {}),
-    })
+    const proof = place?.rest === `/${CHECK_PATH}` ? { proof: place.proof } : {}
     res.end(JSON.stringify({ error: answer.error, reason: answer.code, ...proof }))
     return
   }
@@ -405,6 +381,7 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
   res.writeHead(answer.status, {
     ...headers,
     'Content-Type': 'text/html; charset=utf-8',
+    [PAGE_MARK]: '1',
     'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
   })
   res.end(renderPage(answer, locate(req), nonce, wayBack(req, answer)))
