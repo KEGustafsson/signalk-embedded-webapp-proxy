@@ -1,11 +1,36 @@
 import type { Plugin, ServerAPI } from '@signalk/server-api'
 import type { IRouter, Request, Response } from 'express'
 import type { ClientRequest, IncomingMessage, Server, ServerResponse } from 'http'
-import { randomBytes } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import { Socket } from 'net'
 import { Readable } from 'stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
+import {
+  CHANGED_ANSWER,
+  changedAnswer,
+  CHECK_PATH,
+  NOT_STARTED_ANSWER,
+  OTHER_OPENED_ANSWER,
+  readCheck,
+  readForeignCheck,
+  sendError,
+  sendReady,
+  VIA_HEADER,
+  wayTo,
+  type Check,
+  unknownAppAnswer,
+  unreachableAnswer,
+  unusablePageAnswer,
+} from './error-page'
+import {
+  classifyError,
+  createStatusChecker,
+  probe,
+  type AppStatus,
+  shareProbes,
+  type StatusTarget,
+} from './reachability'
 
 interface ServerAPIWithServer extends ServerAPI {
   server?: Server
@@ -88,6 +113,18 @@ const MAX_HTML_REWRITE_BYTES = 10 * 1024 * 1024 // 10 MiB
 // 503 rather than buffering unboundedly.
 const MAX_TOTAL_REWRITE_BYTES = 64 * 1024 * 1024 // 64 MiB
 
+// A device that is switched off never answers, and the operating system waits
+// about two minutes before giving up. Nobody should look at an empty frame for
+// that long. This limits only the connection attempt; how long a connected app
+// may take to answer is the per-app `timeout` setting.
+const CONNECT_TIMEOUT_MS = 10_000
+
+// While an app is down, its error page and its open tabs keep asking for it.
+// Repeating the same message for each request would flood the server log.
+const ERROR_LOG_INTERVAL_MS = 60_000
+// Different messages remembered per app for that purpose.
+const MAX_REMEMBERED_ERRORS = 20
+
 // Opening tag of the injected rewrite <script>. Shared between buildRewriteScript
 // (which emits it) and the response path (which splices a per-response nonce in
 // after `<script `), so the two stay in lockstep.
@@ -97,6 +134,9 @@ const REWRITE_SCRIPT_OPEN = `<script ${REWRITE_SCRIPT_MARKER}>`
 // Pattern for custom app path identifiers — must start with a letter so it
 // cannot be confused with a numeric index.
 const APP_PATH_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]*$/
+
+// How long a check of the error page may take. As long as connecting to an app.
+const CHECK_TIMEOUT_MS = CONNECT_TIMEOUT_MS
 
 const PROXY_SUBPATH = '/proxy'
 const PLUGIN_PATH_PREFIX = `/plugins/${PLUGIN_ID}`
@@ -253,7 +293,10 @@ function rewriteSetCookie(
           out.push(`Path=${value}`)
           continue
         }
-        const suffix = computeProxiedSuffix(value, appBasePath)
+        // A path above the one of the app is meant for the whole app.
+        const appStart = `${appBasePath.replace(/\/$/, '')}/`
+        const isAbove = appStart.startsWith(`${value.replace(/\/$/, '')}/`)
+        const suffix = isAbove ? '/' : computeProxiedSuffix(value, appBasePath)
         out.push(`Path=${proxyPathPrefix}${suffix}`)
         continue
       }
@@ -404,6 +447,70 @@ function stripInvalidHeaders(req: IncomingMessage): void {
   }
 }
 
+/**
+ * When the panel opens an app, a cookie says which app the pages at its place
+ * belong to. The check that `/open` makes then also holds for the next request,
+ * and for what a page sends later, when its place can have been given to another
+ * app. A place that was opened without the panel has no such cookie.
+ *
+ * Browsers share cookies between all ports of a host, and an embedded app can be
+ * a Signal K server with this plugin, too. Each one has names of its own.
+ */
+function bindingPrefix(req: IncomingMessage): string {
+  const host = firstHeaderValue(req.headers?.host)
+  return `ewp-app-${createHash('sha256').update(host).digest('hex').slice(0, 8)}-`
+}
+
+/**
+ * The cookie is sent to all apps, because an address can be written in several
+ * ways: with the name of an app or its number, for example.
+ */
+function bindingCookie(req: IncomingMessage, place: string, id: string): string {
+  const path = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/`
+  return `${bindingPrefix(req)}${place}=${id}; Path=${path}; HttpOnly; SameSite=Lax`
+}
+
+/** Read which app belongs to which place. The apps themselves do not get these cookies. */
+function takeBindings(req: IncomingMessage): Map<string, string> {
+  const bindings = new Map<string, string>()
+  if (!req.headers?.cookie) return bindings
+  const prefix = bindingPrefix(req)
+  const others = req.headers.cookie.split(';').filter((pair) => {
+    const [name, value] = pair.split('=', 2)
+    const cookie = name!.trim()
+    if (!cookie.startsWith(prefix) || value === undefined) return true
+    bindings.set(cookie.slice(prefix.length), value.trim())
+    return false
+  })
+  if (bindings.size === 0) return bindings
+  const rest = others.join(';').trim()
+  if (rest) req.headers.cookie = rest
+  else delete req.headers.cookie
+  return bindings
+}
+
+/** The places that an address stands for: as it is written, and with the name of the app. */
+function placesOf(written: string, appConfig: AppConfig | null | undefined): string[] {
+  const place = written.toLowerCase()
+  const name = appConfig?.appPath
+  return name && name !== place ? [place, name] : [place]
+}
+
+/** Whether a page is opened from Signal K or by the user, and not from another site. */
+function isFromHere(req: IncomingMessage): boolean {
+  const site = req.headers['sec-fetch-site']
+  if (site !== undefined) return site === 'same-origin' || site === 'none'
+  // On a local network without https, browsers leave it out.
+  // Each web server in front can add the host that it was asked for.
+  const forwarded = String(req.headers['x-forwarded-host'] ?? '').split(',')
+  const hosts = [req.headers.host, ...forwarded.map((host) => host.trim())].filter(Boolean)
+  try {
+    return hosts.includes(new URL(req.headers.referer ?? '').host)
+  } catch {
+    return false
+  }
+}
+
 /** Canonicalise a hostname for comparison: trim, lowercase, and strip trailing dots. */
 function normalizeHost(host: string): string {
   return host.trim().toLowerCase().replace(/\.+$/, '')
@@ -528,6 +635,63 @@ function rewriteOriginHeader(
   if (origin.length > 0) {
     proxyReq.setHeader('Origin', targetOrigin)
   }
+}
+
+// Requests that failed because a time limit was reached. http-proxy reports
+// those as a generic "socket hang up", which would hide the actual cause.
+const timedOutRequests = new WeakSet<IncomingMessage>()
+
+// Requests that are waiting for a connection. The app cannot have got them yet.
+const unsentRequests = new WeakSet<IncomingMessage>()
+
+/** Give up on a device that does not accept the connection, and remember timeouts. */
+function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
+  proxyReq.once('timeout', () => timedOutRequests.add(req))
+  const socket = proxyReq.socket
+  if (!socket?.connecting) {
+    // Without a network, the attempt to connect fails before anybody can see it.
+    if (socket?.destroyed) unsentRequests.add(req)
+    return
+  }
+  const timer = setTimeout(() => {
+    timedOutRequests.add(req)
+    proxyReq.destroy(new Error(`no connection after ${String(CONNECT_TIMEOUT_MS / 1000)} s`))
+  }, CONNECT_TIMEOUT_MS)
+  unsentRequests.add(req)
+  // A device can accept the connection and then never agree on encryption.
+  socket.once(proxyReq.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
+    clearTimeout(timer)
+    unsentRequests.delete(req)
+  })
+  socket.once('close', () => clearTimeout(timer))
+}
+
+/** Wrap a log function so that it drops messages that keep repeating. */
+function skipRepeats(log: (message: string) => void): (message: string) => void {
+  const loggedAt = new Map<string, number>()
+  return (message) => {
+    const now = Date.now()
+    if (now - (loggedAt.get(message) ?? -Infinity) < ERROR_LOG_INTERVAL_MS) return
+    loggedAt.delete(message) // so that the map stays ordered, oldest first
+    if (loggedAt.size >= MAX_REMEMBERED_ERRORS) loggedAt.delete(loggedAt.keys().next().value!)
+    loggedAt.set(message, now)
+    log(message)
+  }
+}
+
+/**
+ * Tells apps apart by where they lead, and how. Index and path do not: after a
+ * change of the settings, both can belong to another app. With other settings,
+ * an app counts as another one, too. Pages and connections from before, for
+ * example with a certificate that is no longer trusted, then have to go.
+ */
+function appIdentity(appConfig: AppConfig): string {
+  const { allowSelfSigned, rewritePaths, timeout } = appConfig
+  return shortHash([buildTarget(appConfig), allowSelfSigned, rewritePaths, timeout].join(' '))
+}
+
+function shortHash(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 12)
 }
 
 /**
@@ -689,6 +853,30 @@ function resolveAppIndex(appId: string, apps: (AppConfig | null)[]): number {
     return n < apps.length && apps[n] != null ? n : -1
   }
   return apps.findIndex((a) => a != null && a.appPath === appId.toLowerCase())
+}
+
+/** What to ask for to see whether an app is running. */
+function statusTarget(app: AppConfig): StatusTarget {
+  return {
+    id: appIdentity(app),
+    // Exactly one slash at the end, like the address the panel opens.
+    url: `${buildTarget(app).replace(/\/+$/, '')}/`,
+    allowSelfSigned: app.allowSelfSigned,
+  }
+}
+
+/**
+ * Find the entry that the panel means: the app with this identity at this place.
+ * An entry without a name of its own may have moved in the list since then.
+ */
+function resolveAppIdentity(id: string, place: string, apps: (AppConfig | null)[]): number {
+  const isNumber = /^\d+$/.test(place)
+  const isIt = (app: AppConfig | null | undefined): boolean =>
+    !!app && appIdentity(app) === id && (app.appPath === '') === isNumber
+  const index = resolveAppIndex(place, apps)
+  if (isIt(apps[index])) return index
+  const matches = isNumber ? apps.flatMap((app, i) => (isIt(app) ? [i] : [])) : []
+  return matches.length === 1 ? matches[0]! : -1
 }
 
 /**
@@ -895,6 +1083,8 @@ function buildRewriteScript(proxyPathPrefix: string, appBasePath: string): strin
 }
 
 interface ProxyPair {
+  /** Identity of the app (see appIdentity). */
+  appId: string
   main: RequestHandler
   // Host-only proxy for /__root__-escaped requests. Only created when the app
   // target has a non-root base path AND rewritePaths is enabled — otherwise no
@@ -1032,9 +1222,11 @@ function rewriteHtmlResponse(
     proxyPathPrefix: string
     appBasePath: string
     logError: (msg: string) => void
+    /** Answer in place of the page. */
+    refuse: (status: number, error: string) => void
   },
 ): void {
-  const { rewriteScript, proxyPathPrefix, appBasePath, logError } = opts
+  const { rewriteScript, proxyPathPrefix, appBasePath, logError, refuse } = opts
   const status = proxyRes.statusCode ?? 200
 
   // Only UTF-8 (and ASCII, its subset) can be safely decoded then re-encoded as
@@ -1105,15 +1297,9 @@ function rewriteHtmlResponse(
     } catch {
       // already destroyed
     }
-    if (!res.headersSent) {
-      try {
-        res.writeHead(statusCode, { 'Content-Type': 'text/plain' })
-      } catch {
-        // headers raced to "sent"
-      }
-    }
     try {
-      res.end(body)
+      if (res.headersSent) res.end()
+      else if (!res.destroyed) refuse(statusCode, body) // else the client has gone
     } catch {
       // already ended
     }
@@ -1224,7 +1410,36 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
   // Set when apps are configured but SignalK didn't expose its HTTP server,
   // so WebSocket upgrades can't be intercepted. Surfaced in statusMessage().
   let wsUnavailable = false
+  let checkStatus: () => Promise<AppStatus[]> = () => Promise.resolve([])
   let upgradeHandler: ((req: IncomingMessage, socket: Socket, head: Buffer) => void) | null = null
+
+  const probeForPages = shareProbes((target) => probe(target, CHECK_TIMEOUT_MS, true))
+
+  /** Tell an error page whether its app is back. */
+  function answerCheck(req: Request, res: Response, index: number, check: Check): void {
+    const appConfig = currentApps[index]
+    if (!appConfig || (check.app && check.app !== appIdentity(appConfig))) {
+      sendError(req, res, CHANGED_ANSWER)
+      return
+    }
+    if (check.again) {
+      sendReady(req, res)
+      return
+    }
+    void probeForPages(statusTarget(appConfig)).then((result) => {
+      if (currentApps[index] !== appConfig) {
+        // The plugin was restarted in the meantime. The next check will tell.
+        sendError(req, res, NOT_STARTED_ANSWER)
+        return
+      }
+      // An app without a start page is running, too. It may well have this page.
+      if (result.online || result.reason === 'no-page') {
+        sendReady(req, res)
+        return
+      }
+      sendError(req, res, unreachableAnswer(appConfig.name, appIdentity(appConfig), result.reason))
+    })
+  }
 
   const plugin: Plugin = {
     id: PLUGIN_ID,
@@ -1261,6 +1476,12 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           ? buildRewriteScript(proxyPathPrefix, appConfig.path)
           : ''
         const targetOrigin = computeTargetOrigin(appConfig)
+        const appId = appIdentity(appConfig)
+        const logRepeated = skipRepeats((message) => app.error(message))
+        const logProblem = (problem: string): void =>
+          logRepeated(
+            `Web proxy error for "${appConfig.name}" (${buildTarget(appConfig)}): ${problem}`,
+          )
         const makeProxy = (target: string, enableRewrite: boolean): RequestHandler =>
           createProxyMiddleware({
             target,
@@ -1274,8 +1495,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             selfHandleResponse: true,
             on: {
               proxyReq(proxyReq, req): void {
+                watchForTimeouts(proxyReq, req)
                 const defaultProto = isEncrypted(req) ? 'https' : 'http'
                 applyForwardedHeaders(proxyReq, req, defaultProto)
+                const way = wayTo(appId, req)
+                if (way) proxyReq.setHeader(VIA_HEADER, way)
                 // Realign Origin with the upstream Host that changeOrigin
                 // wrote. Apps that enforce same-origin WebSocket/CORS policy
                 // (and CSRF-preflight checks) reject cross-origin POSTs when
@@ -1318,15 +1542,16 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
               // fixRequestBody / Accept-Encoding — upgrades have no body and
               // no Content-Encoding to negotiate.
               proxyReqWs(proxyReq, req): void {
+                // Unlike for other requests, there is no socket yet.
+                proxyReq.once('socket', () => watchForTimeouts(proxyReq, req))
                 const defaultProto = isEncrypted(req) ? 'wss' : 'ws'
                 applyForwardedHeaders(proxyReq, req, defaultProto)
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
-              proxyRes(
-                proxyRes: IncomingMessage,
-                _req: IncomingMessage,
-                res: ServerResponse,
-              ): void {
+              proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
+                if (readForeignCheck(req)?.again === false) {
+                  delete proxyRes.headers['www-authenticate']
+                }
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {
@@ -1370,7 +1595,15 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                       rewriteScript,
                       proxyPathPrefix,
                       appBasePath: appConfig.path,
-                      logError: (msg) => app.error(msg),
+                      logError: logProblem,
+                      refuse: (status, error) => {
+                        logProblem(error)
+                        sendError(
+                          req,
+                          res,
+                          unusablePageAnswer(appConfig.name, appId, status, error),
+                        )
+                      },
                     })
                     return
                   }
@@ -1378,8 +1611,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
                 streamThrough(proxyRes, res)
               },
-              error(err: Error, _req: IncomingMessage, res: ServerResponse | Socket): void {
-                app.error(`Web proxy error: ${err.message}`)
+              error(err: Error, req: IncomingMessage, res: ServerResponse | Socket): void {
+                logProblem(err.message)
                 if (res instanceof Socket) {
                   res.destroy()
                   return
@@ -1388,13 +1621,20 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   res.end()
                   return
                 }
-                res.writeHead(502, { 'Content-Type': 'application/json' })
-                res.end(JSON.stringify({ error: 'Application is not reachable' }))
+                const reason = timedOutRequests.has(req) ? 'timeout' : classifyError(err)
+                sendError(req, res, {
+                  ...unreachableAnswer(appConfig.name, appId, reason),
+                  // Other pages may have done already what their address asks for.
+                  opensItself:
+                    unsentRequests.has(req) ||
+                    (req as Request).originalUrl === `${proxyPathPrefix}/`,
+                })
               },
             },
           })
         const needsRoot = appConfig.rewritePaths && appConfig.path !== '/'
         return {
+          appId,
           main: makeProxy(buildTarget(appConfig), appConfig.rewritePaths),
           ...(needsRoot ? { root: makeProxy(buildRootTarget(appConfig), false) } : {}),
         }
@@ -1413,13 +1653,22 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         // already inside this handler to resolve against the wrong arrays.
         const handlerApps = nextApps
         const handlerProxies = nextProxies
-        upgradeHandler = (req: IncomingMessage, socket: Socket, head: Buffer): void => {
+        const handler = (req: IncomingMessage, socket: Socket, head: Buffer): void => {
           const prefix = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/`
           if (!req.url?.startsWith(prefix)) return // not our path — ignore
           // URL matched our prefix; any failure from here closes the socket with 404.
           const reject404 = (): void => {
+            // Another listener that could not be removed has done it already.
+            if (socket.writableEnded) return
             socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
             socket.end()
+          }
+          // Older servers move the listeners from the time before their own
+          // start. Those cannot be removed any more, and know only old settings.
+          if (upgradeHandler && upgradeHandler !== handler) return
+          if (!upgradeHandler) {
+            reject404()
+            return
           }
           const rest = req.url.substring(prefix.length) // e.g. "portainer/api/websocket/exec?token=x"
           const queryIdx = rest.indexOf('?')
@@ -1434,6 +1683,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           }
           const pair = handlerProxies[index]
           if (!pair) {
+            reject404()
+            return
+          }
+          const bindings = takeBindings(req)
+          const isOther = (place: string): boolean =>
+            (bindings.get(place) ?? pair.appId) !== pair.appId
+          if (placesOf(appId, handlerApps[index]).some(isOther)) {
             reject404()
             return
           }
@@ -1454,7 +1710,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           req.url = targetPath + queryString
           proxyUpgrade.call(targetProxy, req, socket, head)
         }
-        pluginHttpServer.on('upgrade', upgradeHandler)
+        upgradeHandler = handler
+        pluginHttpServer.on('upgrade', handler)
       } else if (!pluginHttpServer && nextProxies.some((p) => p != null)) {
         // SignalK didn't expose the HTTP server, so upgrades can't be
         // intercepted. HTTP proxying still works; warn so WebSocket-dependent
@@ -1470,6 +1727,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       // there is no window where started=true but no listener is attached.
       currentApps = nextApps
       proxies = nextProxies
+      checkStatus = createStatusChecker(nextApps.map((a) => a && statusTarget(a)))
       started = true
     },
 
@@ -1485,19 +1743,90 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       upgradeHandler = null
       proxies = []
       currentApps = []
+      checkStatus = () => Promise.resolve([])
     },
 
     registerWithRouter(router: IRouter): void {
       // List configured apps — consumed by the React UI on load.
-      router.get('/apps', (_req: Request, res: Response): void => {
+      router.get('/apps', (req: Request, res: Response): void => {
+        // An empty list would mean that there are no apps. While the plugin
+        // restarts, the panel would then close all of them.
+        if (!started) {
+          sendError(req, res, NOT_STARTED_ANSWER)
+          return
+        }
         // Skip null slots (apps that failed validation) but keep the surviving
         // apps' positional index so numeric proxy URLs stay stable.
         const list = currentApps.flatMap((a, i) =>
           a == null
             ? []
-            : [{ index: i, name: a.name, ...(a.appPath ? { appPath: a.appPath } : {}) }],
+            : [
+                {
+                  index: i,
+                  id: appIdentity(a),
+                  // For what browsers remember about an app. That should not be
+                  // lost when only the way it is reached changes.
+                  addressId: shortHash(buildTarget(a)),
+                  name: a.name,
+                  ...(a.appPath ? { appPath: a.appPath } : {}),
+                },
+              ],
         )
         res.json(list)
+      })
+
+      // Which apps answer right now, and if not, why. Asked for by the app
+      // list while it is on screen.
+      router.get('/status', (req: Request, res: Response): void => {
+        if (!started) {
+          sendError(req, res, NOT_STARTED_ANSWER)
+          return
+        }
+        res.setHeader('Cache-Control', 'no-store')
+        void checkStatus().then((apps) => res.json(apps))
+      })
+
+      router.get(`/open/:id/:place/${CHECK_PATH}`, (req: Request, res: Response): void => {
+        if (!started) {
+          sendError(req, res, NOT_STARTED_ANSWER)
+          return
+        }
+        const { id, place } = req.params
+        const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
+        answerCheck(req, res, index, readCheck(req) ?? { app: '', again: false, accepts: false })
+      })
+
+      // Where the panel opens an app. The address names the app itself, not its
+      // place in the list, so it never leads to another one, however old it is.
+      router.get('/open/:id/:place', (req: Request, res: Response): void => {
+        if (!started) {
+          sendError(req, res, { ...NOT_STARTED_ANSWER, opensItself: true })
+          return
+        }
+        const { id, place } = req.params
+        const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
+        const appConfig = currentApps[index]
+        if (!appConfig) {
+          sendError(req, res, CHANGED_ANSWER)
+          return
+        }
+        const at = appConfig.appPath || String(index)
+        res.writeHead(302, {
+          Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/`,
+          // Not when the page of another site leads here. If the place belonged
+          // to another app before, the user is asked.
+          ...(isFromHere(req)
+            ? {
+                'Set-Cookie': placesOf(String(index), appConfig).map((place) =>
+                  bindingCookie(req, place, appIdentity(appConfig)),
+                ),
+              }
+            : {}),
+          'Cache-Control': 'no-store',
+          // The app does not need to know where Signal K is.
+          'Referrer-Policy': 'no-referrer',
+        })
+        res.end()
       })
 
       // Single parameterized route handles both numeric indices (e.g. /proxy/0)
@@ -1510,23 +1839,54 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           // an explicit narrowing because Request has extra methods.
           stripInvalidHeaders(req)
           const appId = firstHeaderValue(req.params['appId'])
+          const bindings = takeBindings(req)
+          const idx = started ? resolveAppIndex(appId, currentApps) : -1
+          const places = placesOf(appId, currentApps[idx])
+          const bound = places.flatMap((place) => bindings.get(place) ?? [])
+          // The page then notices when another app takes the place.
+          const meant = bound[0] === undefined ? {} : { appId: bound[0] }
           if (!started) {
-            res.status(503).json({ error: 'Plugin is not started' })
+            sendError(req, res, { ...NOT_STARTED_ANSWER, ...meant })
             return
           }
-          const idx = resolveAppIndex(appId, currentApps)
           const pair = idx >= 0 && idx < proxies.length ? proxies[idx] : undefined
           if (!pair) {
-            res.status(404).json({ error: `No app found for "${appId}"` })
+            sendError(req, res, { ...unknownAppAnswer(appId), ...meant })
             return
           }
+          const check = readCheck(req)
+          if (check) {
+            if (check.accepts && check.app === pair.appId && bound.length > 0) {
+              res.setHeader(
+                'Set-Cookie',
+                [...new Set([...places, String(idx)])].map((place) =>
+                  bindingCookie(req, place, pair.appId),
+                ),
+              )
+            }
+            answerCheck(req, res, idx, check)
+            return
+          }
+          // The check of another server must only get to the app that its page
+          // came from, and not to one that has taken its place.
+          const foreignCheck = readForeignCheck(req)
+          const isAstray = foreignCheck?.isFor(pair.appId) === false
+          if (isAstray || bound.some((id) => id !== pair.appId)) {
+            const changed = changedAnswer(currentApps[idx]!.name, pair.appId)
+            sendError(req, res, foreignCheck && !isAstray ? OTHER_OPENED_ANSWER : changed)
+            return
+          }
+          // Node has already answered this header. The proxy library skips its
+          // hook for requests that have it, and with it all header changes and
+          // the connection limit.
+          if (req.headers) delete req.headers.expect
           // After express has matched /proxy/:appId, req.url is the remaining
           // suffix (e.g. "/__root__/plugins/foo/ws" or "/api/bar"). Strip the
           // root escape and dispatch to the host-only proxy when present.
           const { path: targetPath, proxy } = resolveRootEscape(req.url ?? '', pair)
           req.url = targetPath
           if (!proxy) {
-            res.status(404).json({ error: `No app found for "${appId}"` })
+            sendError(req, res, unknownAppAnswer(appId))
             return
           }
           // http-proxy-middleware v3 RequestHandler returns a Promise; fire

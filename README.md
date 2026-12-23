@@ -2,7 +2,7 @@
 
 SignalK embedded webapp plugin that acts as a general reverse proxy, letting you embed any web application into the SignalK admin UI.
 
-Configure one or more applications (Portainer CE, Grafana, Node-RED, etc.). A selector UI lets you switch between them directly from the SignalK webapp panel.
+Configure one or more applications (Portainer CE, Grafana, Node-RED, etc.). They appear as a list of apps in the SignalK webapp panel, where you can open them and switch between them with one tap.
 
 ## Screenshots
 
@@ -83,10 +83,22 @@ Once the plugin is enabled and configured:
 1. Open the SignalK admin UI
 2. Navigate to **Webapps**
 3. Click **Embedded Webapp Proxy**
-4. If multiple apps are configured, select one from the dropdown
-5. The selected application loads embedded in the SignalK admin UI
+4. Tap an app to open it
 
-If only one application is configured, it loads automatically without requiring a selection.
+The list shows for each app whether it is ready. For this, the plugin asks each app for its start page every 15 seconds while the list is on screen. If it is not, it says why, for example _Not running_ or _Certificate not trusted_.
+
+While an app is open, a bar above it lets you:
+
+- **Switch to another app.** The three apps you used last keep running, so switching back to them is instant and nothing you typed is lost.
+- **Go back to the list** with **Apps**, or with the browser's Back button.
+- **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
+- **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser. After a change of its address or of how it is reached, or when there is a second entry with the same settings, the panel asks you to choose again.
+
+If only one app is configured, it opens right away, unless you had chosen another one to see first. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return with the Back button, it shows that app again.
+
+If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers. Only where opening the page a second time could do harm, for example in the middle of a login, it says that the app is ready and leaves the rest to you.
+
+When the settings are changed on another device, the panel shows the new list within a minute, and closes apps that were removed or replaced. It does not open a replacement by itself, and pages of the old app that are still open cannot reach the new one until you open that in the same browser.
 
 ## Proxy URL structure
 
@@ -112,6 +124,21 @@ The list of configured apps (name, index, appPath) is also available as JSON:
 ```http
 GET /plugins/signalk-embedded-webapp-proxy/apps
 ```
+
+Whether each app can be reached right now, and if not, why:
+
+```http
+GET /plugins/signalk-embedded-webapp-proxy/status
+```
+
+```json
+[
+  { "index": 0, "id": "3f1c0a9be2d4", "online": true },
+  { "index": 1, "id": "b07d5521c8ee", "online": false, "reason": "refused" }
+]
+```
+
+`reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`. `id` is also part of the list of apps. It changes when the address of the app or the way it is reached is changed in the settings. `addressId`, in the list of apps, changes only with the address.
 
 ## Application-specific setup notes
 
@@ -181,9 +208,10 @@ docker run -d \
 ## Security considerations
 
 - **Only proxy trusted internal applications.** The plugin performs no authentication of its own; any app reachable at the configured host:port will be forwarded to anyone with access to the SignalK UI.
-- **iframe same-origin access.** The embedded iframe uses `allow-same-origin` in its sandbox so that cookie and session-based authentication works in proxied apps (e.g. Portainer). This means proxied content runs at the SignalK admin origin and can read admin-origin cookies, `localStorage`, and `sessionStorage`. Only configure apps you fully trust.
+- **iframe same-origin access.** The embedded iframe uses `allow-same-origin` in its sandbox so that cookie and session-based authentication works in proxied apps (e.g. Portainer). This means proxied content runs at the SignalK admin origin and can read admin-origin cookies, `localStorage`, and `sessionStorage`. Only configure apps you fully trust. The sandbox also lets apps show dialogs and download files: without that, “Delete” buttons that ask first would do nothing, for example. It does not protect Signal K from an app.
 - **Content-Security-Policy is preserved, not stripped.** When `rewritePaths` is enabled, the proxy injects a small inline script into HTML responses. Rather than deleting the upstream app's `Content-Security-Policy` (which would also remove the app's own XSS containment), the proxy adds a per-response `nonce` to the policy's `script-src` and tags the injected script with the same nonce. A policy that already allows inline scripts via `'unsafe-inline'` is left untouched. Note: a CSP delivered via an in-page `<meta>` tag is not modified — if such an app fails to run with `rewritePaths`, configure it without `rewritePaths` (see below).
-- **Stable numeric indices.** If one app entry fails validation, the remaining apps keep their original positional index (`/proxy/2/` stays `/proxy/2/` even if the app at index 1 was rejected) rather than silently shifting. For URLs that must survive config edits, prefer a custom **Proxy Path** (`appPath`) over the numeric index.
+- **Replacing an app by another one.** Give the new app a different **Proxy Path**. Cookies belong to the path, and browser tabs of the old app that are still open keep using it, so both would otherwise reach the new app. The plugin stops tabs of apps that were opened from the panel. If Signal K is used without https behind another web server, that has to pass on the host with its port for this, for example with `proxy_set_header Host $http_host;` in nginx.
+- **Stable numeric indices.** If one app entry fails validation, the remaining apps keep their original positional index (`/proxy/2/` stays `/proxy/2/` even if the app at index 1 was rejected) rather than silently shifting. If you change the order of the apps, a number leads to another app. In a browser that has opened both, the plugin asks once before it opens that app by its number, and refuses all other requests to that number until then. For URLs that must survive config edits, prefer a custom **Proxy Path** (`appPath`) over the numeric index.
 - **Port is optional.** If omitted from the URL, the port defaults to `80` for `http` and `443` for `https`. An invalid host causes the app entry to be skipped and logged via `app.error`.
 - **Cloud metadata endpoints are blocked.** The following hosts (and case/dot variants) are rejected at config-validation time to prevent SSRF against cloud instance metadata APIs:
   - `169.254.169.254` (AWS, GCP, OpenStack, DigitalOcean)
@@ -196,6 +224,7 @@ docker run -d \
 - **Status line discloses upstream hosts.** The plugin's status message in the SignalK admin UI lists every configured `scheme://host:port` so admins can verify their config. This means internal hostnames are visible to anyone with SignalK admin access.
 - **Maximum 16 apps.** Configurations with more than 16 apps have the overflow silently dropped (with an error log per dropped entry); add a smaller second instance of the plugin if you need more.
 - **Client-supplied `X-Forwarded-*` headers are not preserved.** The plugin overwrites `X-Forwarded-For` with the directly-observed remote address and accepts only `http`/`https`/`ws`/`wss` for `X-Forwarded-Proto`. Do not deploy this plugin behind another reverse proxy that you expect to extend a forwarded chain through to upstream apps.
+- **Apps get one header of the plugin.** When a page is opened, `X-EWP-Via` tells the app through which entries this happened, by short ids. Another Signal K server with this plugin needs that, so that its error pages do not end up at an app that has taken its place. A web server between the two has to pass it on, as most do by default. Otherwise this protection is missing, or, with three servers in a row, these pages say that the settings were changed. If one Signal K server shows another, update the outer one first, and go back to an older version in the opposite order.
 - **WebSocket support needs `app.server`.** WebSocket upgrades are proxied only when the SignalK server exposes its underlying HTTP server to the plugin. If it doesn't, HTTP proxying still works but WebSocket-dependent features (e.g. Portainer container console, Node-RED) won't; the plugin logs a warning and the status line shows _"WebSocket support unavailable"_.
 
 ## Supported applications and limitations
@@ -214,7 +243,9 @@ This plugin serves an app at a sub-path it doesn't natively know about (`/plugin
 
 ## Troubleshooting
 
-### Application not loading (503 error)
+### An app shows "is not available right now"
+
+The page names the cause and what to do about it. The exact error is in the server log. In general:
 
 - Ensure the target application is running and reachable from the SignalK host
 - Verify the application URL in the plugin settings

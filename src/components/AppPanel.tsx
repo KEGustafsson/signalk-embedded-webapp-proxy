@@ -1,217 +1,299 @@
 import React from 'react'
+import { AppBar } from './AppBar'
+import { AppFrame } from './AppFrame'
+import { appIdentity, appKey, appRef, appUrl, SETTINGS_HREF, type AppInfo } from './api'
+import { useApps, useOpenApp } from './apps'
+import { ClosedMessage, Home } from './Home'
+import { Icon } from './icons'
+import { useFullScreen, usePanelHeight } from './layout'
+import { readApp, useNavigation } from './navigation'
+import { readFirstApp, saveFirstApp, UNCLEAR } from './preferences'
+import { useStatus } from './status'
+import { STYLES } from './styles'
 
-const PLUGIN_PATH = '/plugins/signalk-embedded-webapp-proxy'
+// Apps that keep running in the background, so that switching back is instant
+// and nothing typed is lost. Each one costs memory, so there is a limit.
+const MAX_RUNNING_APPS = 3
 
-// Height in pixels of the SignalK admin UI top navigation bar.
-// The panel fills the remaining viewport height below it.
-const ADMIN_HEADER_HEIGHT = 64
-
-// Toolbar auto-hide settings
-const TOOLBAR_HEIGHT = 40
-const HOT_ZONE_HEIGHT = 6 // invisible hover strip that triggers reveal
-const AUTO_HIDE_DELAY = 3000 // ms before toolbar retracts after mouse leaves
-
-interface AppInfo {
-  index: number
-  name: string
-  appPath?: string
-}
-
-const msgStyle: React.CSSProperties = {
-  padding: '16px',
-  fontFamily: 'sans-serif',
-}
+const Note: React.FC<{ title: string; children: React.ReactNode; alert?: boolean }> = ({
+  title,
+  children,
+  alert,
+}) => (
+  <div className="ewp-note" role={alert ? 'alert' : undefined}>
+    <h2 tabIndex={-1} data-focus>
+      {title}
+    </h2>
+    {children}
+  </div>
+)
 
 const AppPanel: React.FC = () => {
-  const [apps, setApps] = React.useState<AppInfo[]>([])
-  const [selected, setSelected] = React.useState<number | null>(null)
-  const [loading, setLoading] = React.useState(true)
-  const [loadError, setLoadError] = React.useState(false)
-  const [barVisible, setBarVisible] = React.useState(true)
-  const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const root = React.useRef<HTMLDivElement>(null)
+  const frames = React.useRef(new Map<string, HTMLIFrameElement>())
+  const [running, setRunning] = React.useState<string[]>([])
+  const [firstApp, setFirstApp] = React.useState(readFirstApp)
+  const [barShown, setBarShown] = React.useState(false)
+  const [closed, setClosed] = React.useState<string | null>(null)
+  const { current: currentKey, meant, open, replace, confirm } = useNavigation()
+  const fullScreen = useFullScreen(root)
+  const height = usePanelHeight(root, fullScreen.active)
 
-  const clearHideTimer = React.useCallback(() => {
-    if (hideTimer.current !== null) {
-      clearTimeout(hideTimer.current)
-      hideTimer.current = null
-    }
-  }, [])
-
-  const scheduleHide = React.useCallback(() => {
-    clearHideTimer()
-    // Don't auto-hide while no app is selected — the user still needs the
-    // dropdown to make a choice. Once an app is picked, the iframe takes
-    // over and the toolbar can retract. Also skip when there's only one app
-    // since the toolbar is never rendered in that case.
-    if (selected === null || apps.length <= 1) return
-    hideTimer.current = setTimeout(() => setBarVisible(false), AUTO_HIDE_DELAY)
-  }, [clearHideTimer, selected, apps.length])
-
-  const revealToolbar = React.useCallback(() => {
-    clearHideTimer()
-    setBarVisible(true)
-  }, [clearHideTimer])
-
-  // Clean up timer on unmount
-  React.useEffect(() => clearHideTimer, [clearHideTimer])
-
-  // Start auto-hide timer once an app is selected
-  React.useEffect(() => {
-    if (selected !== null) {
-      scheduleHide()
-    }
-  }, [selected, scheduleHide])
+  const { apps, state, loginExpired, retry, refresh } = useApps(currentKey)
 
   React.useEffect(() => {
-    // AbortController so an in-flight fetch from a previous mount/render does
-    // not call setState after unmount.
-    const controller = new AbortController()
-    fetch(`${PLUGIN_PATH}/apps`, { signal: controller.signal })
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${String(r.status)}`)
-        return r.json() as Promise<AppInfo[]>
-      })
-      .then((data) => {
-        setApps(data)
-        // Auto-select the only app so the iframe loads immediately
-        if (data.length === 1) setSelected(data[0]?.index ?? 0)
-      })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        // Distinguish from "no apps configured" so the user sees a real signal.
-        setLoadError(true)
-      })
-      .finally(() => setLoading(false))
-    return () => controller.abort()
+    if (state !== 'ready' || readApp() !== null) return
+    const first = readFirstApp()
+    const chosen =
+      first === null && apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === first)
+    if (chosen.length === 1) replace(appKey(chosen[0]!))
+    // Only when the list has been loaded, not each time it changes.
+  }, [state, replace])
+
+  React.useEffect(() => {
+    // The choice was changed in another tab.
+    const update = (): void => setFirstApp(readFirstApp())
+    window.addEventListener('storage', update)
+    return () => window.removeEventListener('storage', update)
   }, [])
 
-  if (loading) {
-    return <div style={msgStyle}>Loading…</div>
+  const opensFirst = (app: AppInfo): boolean => appIdentity(app) === firstApp
+  const saveFirst = (next: string | null): void => {
+    setFirstApp(next)
+    saveFirstApp(next)
   }
 
-  if (loadError) {
-    return (
-      <div style={msgStyle} role="alert">
-        Unable to load the application list. Check that the SignalK plugin is enabled and reachable,
-        then reload this page.
+  React.useEffect(() => {
+    // Entries that are the same cannot be told apart. The user has to choose
+    // again, or the choice would move to the other one when this one is removed.
+    if (apps.filter(opensFirst).length < 2) return
+    const stored = readFirstApp()
+    // Another tab can have chosen something else in the meantime.
+    if (stored === firstApp) saveFirst(UNCLEAR)
+    else setFirstApp(stored)
+  }, [apps, firstApp])
+
+  // With other settings, it is another app. The user decides whether they want it.
+  const isFirstMissing =
+    state === 'ready' && apps.length > 0 && firstApp !== null && !apps.some(opensFirst)
+
+  const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
+
+  React.useEffect(() => {
+    if (current) confirm(current.id)
+  }, [current, confirm])
+
+  React.useEffect(() => {
+    if (!gone) return
+    setClosed(gone.name)
+    replace(null)
+  }, [gone, replace])
+
+  React.useEffect(() => {
+    // Apps that are gone must not take up room among the running ones.
+    const refs = new Set(apps.map(appRef))
+    setRunning((running) =>
+      running.every((ref) => refs.has(ref)) ? running : running.filter((ref) => refs.has(ref)),
+    )
+  }, [apps])
+
+  const shown = current && appRef(current)
+  const barVisible = !!current && (!fullScreen.active || barShown)
+  const status = useStatus(apps.length > 0 && !current)
+
+  React.useEffect(() => {
+    if (shown === undefined) return
+    setRunning((refs) => [shown, ...refs.filter((ref) => ref !== shown)].slice(0, MAX_RUNNING_APPS))
+    setBarShown(false)
+    setClosed(null)
+  }, [shown])
+
+  React.useEffect(() => setBarShown(false), [fullScreen.active])
+
+  React.useEffect(() => {
+    if (!barShown) return
+    // A tap inside the app takes the focus away from this page.
+    const hide = (): void => setBarShown(false)
+    window.addEventListener('blur', hide)
+    return () => window.removeEventListener('blur', hide)
+  }, [barShown])
+
+  const reload = async (app: AppInfo): Promise<void> => {
+    const frame = frames.current.get(appKey(app))
+    const list = await refresh()
+    // The panel asks for the login. Until then, the app is best left as it is.
+    // And a newer request knows better than an outdated one.
+    if (list === 'not-allowed' || list === 'outdated') return
+    // If another app has taken its place, the panel closes this one by itself.
+    if (list !== 'failed' && !list.some((other) => appRef(other) === appRef(app))) return
+    if (!frame || frames.current.get(appKey(app)) !== frame) return
+    try {
+      // Without a list, the start page says what is wrong and waits.
+      if (list === 'failed') throw new Error('Signal K does not answer')
+      // Stay on the page the app is showing now.
+      frame.contentWindow?.location.reload()
+    } catch {
+      // Also after the app has navigated to another site.
+      frame.src = appUrl(app)
+    }
+  }
+
+  // Two entries that are the same cannot be told apart later.
+  const canOpenFirst = (app: AppInfo): boolean =>
+    apps.filter((other) => appIdentity(other) === appIdentity(app)).length === 1
+
+  // The control that was just used is often gone afterwards. The focus must not
+  // go with it, or keyboard and screen reader users have to start over.
+  const hadFocus = React.useRef(false)
+  React.useEffect(() => {
+    const update = (event: FocusEvent): void => {
+      hadFocus.current = !!root.current?.contains(event.target as Node)
+    }
+    document.addEventListener('focusin', update)
+    return () => document.removeEventListener('focusin', update)
+  }, [])
+  React.useEffect(() => {
+    const active = document.activeElement ?? document.body
+    // An app keeps the focus while it is hidden behind the list.
+    const isHidden = !!root.current?.contains(active) && active.closest('[hidden]') !== null
+    if (!isHidden && !(hadFocus.current && active === document.body)) return
+    root.current?.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true })
+  }, [shown, state, barVisible, isFirstMissing])
+
+  let content: React.ReactNode = null
+  if (state === 'loading') {
+    content = (
+      <div className="ewp-opening" role="status">
+        <div className="ewp-spinner" />
+        Loading…
       </div>
+    )
+  } else if (state === 'not-allowed') {
+    content = (
+      <Note title="Please log in" alert>
+        <p>Only Signal K administrators can open these apps.</p>
+        <a className="ewp-button ewp-primary" href="#/login">
+          Log in
+        </a>
+      </Note>
+    )
+  } else if (state === 'failed') {
+    content = (
+      <Note title="The apps could not be loaded" alert>
+        <p>
+          Signal K or this plugin is not running. The apps appear here by themselves once it is.
+        </p>
+        <button type="button" className="ewp-button ewp-primary" onClick={retry}>
+          Try again
+        </button>
+      </Note>
+    )
+  } else if (apps.length === 0) {
+    content = (
+      <>
+        {closed !== null && <ClosedMessage name={closed} />}
+        <Note title="Add your first app">
+          <p>
+            Bring the other apps on your boat into Signal K, such as Grafana, Node-RED or Portainer,
+            and switch between them here.
+          </p>
+          <a className="ewp-button ewp-primary" href={SETTINGS_HREF}>
+            Add an app
+          </a>
+          {fullScreen.active && (
+            <button type="button" className="ewp-button" onClick={fullScreen.toggle}>
+              <Icon name="exitFullScreen" />
+              Exit full screen
+            </button>
+          )}
+        </Note>
+      </>
+    )
+  } else if (!current) {
+    content = (
+      <Home
+        apps={apps}
+        status={status}
+        closed={closed}
+        onForgetFirst={isFirstMissing ? () => saveFirst(null) : undefined}
+        onOpen={open}
+        onExitFullScreen={fullScreen.active ? fullScreen.toggle : undefined}
+      />
     )
   }
 
-  if (apps.length === 0) {
-    return (
-      <div style={msgStyle}>
-        No web applications configured. Add applications in the plugin settings.
-      </div>
-    )
-  }
-
-  const selectedApp = apps.find((a) => a.index === selected) ?? null
-  const showToolbar = apps.length > 1
+  const className = ['ewp', fullScreen.active && 'ewp-full', current && 'ewp-in-app']
+    .filter(Boolean)
+    .join(' ')
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: `calc(100vh - ${ADMIN_HEADER_HEIGHT}px)`,
-        position: 'relative',
-        overflow: 'hidden',
-      }}
-    >
-      {showToolbar && (
-        <>
-          {/* Invisible hot zone at top — reveals toolbar on hover/focus.
-              Keyboard users tabbing into the panel also reveal it via the
-              focusin handler on the wrapper below. */}
-          {!barVisible && (
-            <div
-              data-testid="hot-zone"
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: `${HOT_ZONE_HEIGHT}px`,
-                zIndex: 20,
-                cursor: 'default',
-              }}
-              onMouseEnter={revealToolbar}
-              aria-hidden="true"
-            />
-          )}
-          {/* Sliding toolbar */}
-          <div
-            data-testid="toolbar"
-            role="toolbar"
-            aria-label="Embedded webapp controls"
-            aria-hidden={barVisible ? undefined : 'true'}
-            style={{
-              position: 'absolute',
-              top: barVisible ? 0 : -TOOLBAR_HEIGHT,
-              left: 0,
-              right: 0,
-              height: `${TOOLBAR_HEIGHT}px`,
-              display: 'flex',
-              alignItems: 'center',
-              padding: '0 12px',
-              borderBottom: '1px solid #ddd',
-              background: '#fff',
-              zIndex: 10,
-              transition: 'top 0.25s ease-in-out',
-            }}
-            onMouseEnter={clearHideTimer}
-            onMouseLeave={scheduleHide}
-            onFocus={revealToolbar}
-            onBlur={(e) => {
-              // Only schedule a hide when focus genuinely leaves the toolbar.
-              // Without this guard, blurring from the <select> to any sibling
-              // inside the same toolbar (none today, but trivial to add later)
-              // would start the hide timer while the user is still interacting.
-              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
-              scheduleHide()
-            }}
-          >
-            <select
-              value={selected ?? ''}
-              onChange={(e) => setSelected(Number(e.target.value))}
-              aria-label="Select application"
-              // Disable when hidden so it isn't a tab stop in collapsed state.
-              tabIndex={barVisible ? 0 : -1}
-            >
-              <option value="" disabled>
-                Select an application…
-              </option>
-              {apps.map((appItem) => (
-                <option key={appItem.index} value={appItem.index}>
-                  {appItem.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </>
-      )}
-      {selectedApp !== null ? (
-        <iframe
-          key={selected}
-          src={`${PLUGIN_PATH}/proxy/${selectedApp.appPath ?? selected}/`}
-          style={{
-            flex: 1,
-            width: '100%',
-            borderWidth: 0,
-            // Shift down when toolbar is visible to avoid overlap
-            marginTop: showToolbar && barVisible ? `${TOOLBAR_HEIGHT}px` : 0,
-            transition: 'margin-top 0.25s ease-in-out',
+    <div ref={root} className={className} style={{ height }}>
+      <style>{STYLES}</style>
+      {barVisible && current && (
+        <AppBar
+          apps={apps}
+          current={current}
+          fullScreen={fullScreen.active}
+          opensFirst={opensFirst(current)}
+          onHome={() => open(null)}
+          onOpen={(key) => {
+            open(key)
+            setBarShown(false)
           }}
-          title={selectedApp.name}
-          // allow-same-origin lets cookie/session auth work in proxied apps (e.g. Portainer).
-          // Trade-off: proxied content runs at the SignalK admin origin. Only proxy trusted apps.
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-          referrerPolicy="no-referrer"
+          onReload={() => void reload(current)}
+          onToggleFullScreen={fullScreen.toggle}
+          onToggleOpensFirst={
+            canOpenFirst(current)
+              ? () => saveFirst(opensFirst(current) ? null : appIdentity(current))
+              : undefined
+          }
         />
-      ) : (
-        <div style={msgStyle}>Select an application above.</div>
       )}
+      {current && fullScreen.active && !barShown && (
+        <button
+          type="button"
+          className="ewp-handle"
+          data-focus
+          onClick={() => setBarShown(true)}
+          aria-label="Show the app bar"
+          title="Show the app bar"
+        >
+          <Icon name="down" />
+        </button>
+      )}
+      {loginExpired && (
+        <p className="ewp-message ewp-login" role="alert">
+          Your login to Signal K has expired.
+          {/* In a new tab, so that the running apps stay. The panel notices the new login. */}
+          <a className="ewp-button ewp-primary" href="#/login" target="_blank" rel="noreferrer">
+            Log in
+          </a>
+        </p>
+      )}
+      {content}
+      {/* Stays mounted behind the list of apps, so running apps keep their state. */}
+      <div className="ewp-stage" hidden={!current}>
+        {apps
+          .filter((app) => app === current || running.includes(appRef(app)))
+          // Not in the order of the list: when that changes, moving a frame in
+          // the page would make the browser load it again.
+          .sort((a, b) => (appRef(a) < appRef(b) ? -1 : 1))
+          .map((app) => {
+            const key = appKey(app)
+            return (
+              <AppFrame
+                // Another app at the same address starts afresh.
+                key={appRef(app)}
+                app={app}
+                visible={app === current}
+                frameRef={(frame) => {
+                  if (frame) frames.current.set(key, frame)
+                  else frames.current.delete(key)
+                }}
+              />
+            )
+          })}
+      </div>
     </div>
   )
 }
