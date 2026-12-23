@@ -79,13 +79,15 @@ describe('sendError', () => {
         return new URL(value, `http://other/pi${path}${rest}`).href
       }
       expect(seen('start')).toBe(`http://other/pi${path}/`)
-      expect(seen('check')).toBe(`http://other/pi${path}/__ewp-check__`)
+      expect(seen('check').replace(/at=[0-9a-f]{12}/, 'at=key')).toBe(
+        `http://other/pi${path}/__ewp-check__?at=key&#38;app=id-1`,
+      )
     }
     expect(page('POST', `${path}/login`)).not.toContain('data-opens-itself')
     expect(page('POST', '/elsewhere')).not.toMatch(/data-(start|check|opens)/)
     // Where the panel opens an app.
     expect(page('GET', path.replace('/proxy/', '/open/id-1/'))).toContain(
-      ' data-check="nas/__ewp-check__"',
+      ' data-check="nas/__ewp-check__?at=',
     )
   })
 
@@ -157,7 +159,7 @@ describe('the script of the error page', () => {
     visit = 'navigate',
     opensItself = true,
     start: string | null = null,
-    address: string | null = './__ewp-check__',
+    address: string | null = './__ewp-check__?at=key',
   ): void {
     const { body } = answerTo(request(PAGE))
     const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
@@ -242,7 +244,10 @@ describe('the script of the error page', () => {
     expect(reload).not.toHaveBeenCalled()
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]).toBe('./__ewp-check__?app=id-1')
+    // An app that remembers answers must not give the same one again.
+    expect(requests).toEqual(
+      [5000, 10_000, 15_000].map((time) => `./__ewp-check__?at=key&time=${time}`),
+    )
   })
 
   it('gives the app the time it needs to open', async () => {
@@ -478,7 +483,7 @@ describe('the script of the error page', () => {
     expect(state.textContent).toBe('')
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]).toBe('./__ewp-check__?app=')
+    expect(requests).toHaveLength(2)
   })
 
   it.each([null, 'refused'])(
@@ -501,7 +506,7 @@ describe('the script of the error page', () => {
     expect(state.textContent).toBe('Opening…')
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]).toBe('./__ewp-check__?app=id-1&again')
+    expect(requests[0]).toBe('./__ewp-check__?at=key&again&time=0')
   })
 
   it.each([
@@ -526,7 +531,7 @@ describe('the script of the error page', () => {
     expect(requests).toHaveLength(1)
     click()
     await settle()
-    expect(requests).toEqual(['./__ewp-check__?app=id-1', './__ewp-check__?app=id-1&again'])
+    expect(requests.map((url) => url.includes('&again'))).toEqual([false, true])
     expect(reload).toHaveBeenCalledTimes(1)
     await arrive('timeout')
   })
