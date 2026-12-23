@@ -35,19 +35,23 @@ export interface Check {
 type RoutedRequest = IncomingMessage & { originalUrl?: string }
 
 /** Where the app of a request is. */
-function locate(req: RoutedRequest): { key: string; start: string; rest: string } | undefined {
+function locate(
+  req: RoutedRequest,
+): { key: string; proof: string; start: string; rest: string } | undefined {
   const found = /^(\/[^?#]*?\/(?:proxy|open\/[^/?#]+)\/([^/?#]+))([^?#]*)/.exec(
     req.originalUrl ?? '',
   )
   if (!found) return undefined
   const [, app, place, rest] = found as unknown as [string, string, string, string]
   const depth = rest.split('/').length - 1
+  const hash = createHash('sha256')
+    .update(`${req.headers?.host ?? ''}${app}`)
+    .digest('hex')
   return {
-    /** The place, as this server sees it. */
-    key: createHash('sha256')
-      .update(`${req.headers?.host ?? ''}${app}`)
-      .digest('hex')
-      .slice(0, 12),
+    /** The place, as this server sees it. Part of each check. */
+    key: hash.slice(0, 12),
+    /** Part of each answer: another app that gets the check cannot know it. */
+    proof: hash.slice(12, 24),
     /** The start page of the app, relative to the address of the request. */
     start: depth === 0 ? `${place}/` : `./${'../'.repeat(depth - 1)}`,
     /** What the app gets of the address. */
@@ -69,9 +73,9 @@ export function readCheck(req: RoutedRequest): Check | undefined {
 }
 
 /** The app is back, or, after "Try again", still the same. */
-export function sendReady(res: ServerResponse): void {
+export function sendReady(req: IncomingMessage, res: ServerResponse): void {
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-  res.end('{"ready":true}')
+  res.end(JSON.stringify({ ready: true, proof: locate(req)?.proof }))
 }
 
 export interface ErrorAnswer {
@@ -245,13 +249,14 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // After a form could not be sent, "Try again" leads to the start page of the
 // app, because loading this page again would send the form once more.
 //
-// An answer that is not from the plugin comes from Signal K, when the login has
-// expired, or from a web server in front of it. A redirect leads to the login
-// page of that server, which only the browser itself can open.
+// Only an answer of the plugin that made the page (proof) lets something happen
+// by itself. Others come from Signal K, when the login has expired, from a web
+// server in front of it, or from another app that is at the address now. A
+// redirect often leads to a login page, which only the browser itself can open.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),running=false,over=false,opening=false,timer,late;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),proof=body.getAttribute('data-proof'),running=false,over=false,opening=false,timer,late;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
@@ -267,8 +272,8 @@ function paint(){body.classList.toggle('night',night())}
 paint();setInterval(paint,1000);
 function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
 function read(r,clicked){
-if(r.type==='opaqueredirect'||r.status===401||r.status===403)return{ready:true};
-return r.json().catch(function(){if(clicked&&r.ok)return{ready:true};throw 0})}
+if(r.type==='opaqueredirect'||r.status===401||r.status===403)return{};
+return r.json().catch(function(){if(clicked&&r.ok)return{};throw 0})}
 function check(clicked){
 if(!address){go();return Promise.resolve()}
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
@@ -276,12 +281,13 @@ return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{method:clicked&&
 r=response;return read(r,clicked)}).then(function(answer){
 if(over||opening&&!clicked)return;
 var now=answer.reason,login=r.status===401||r.status===403;
-if(!now&&!answer.ready)throw 0;
 if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
-else if(clicked)go();
+else if(clicked){if(now||r.ok||login||r.type==='opaqueredirect')go();else throw 0}
+else if(r.type==='opaqueredirect')say('You may have to log in again. Select \\u201cTry again\\u201d to go on.');
+else if(answer.proof!==proof)throw 0;
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
 else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();
@@ -327,7 +333,7 @@ function renderPage(
     place &&
     `${place.start}${CHECK_PATH}?at=${place.key}&app=${encodeURIComponent(answer.appId ?? '')}`
   const check = address
-    ? ` data-check="${escapeHtml(address)}"${place.rest === '/' ? ' data-root' : ''}`
+    ? ` data-check="${escapeHtml(address)}" data-proof="${place.proof}"${place.rest === '/' ? ' data-root' : ''}`
     : ''
   const advice = answer.advice.map((line) => `<li>${escapeHtml(line)}</li>`).join('')
   return (
@@ -346,7 +352,9 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
   const headers = { 'Cache-Control': 'no-store' }
   if (!isPageLoad(req)) {
     res.writeHead(answer.status, { ...headers, 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ error: answer.error, reason: answer.code }))
+    const place = locate(req)
+    const proof = place?.rest === `/${CHECK_PATH}` ? { proof: place.proof } : {}
+    res.end(JSON.stringify({ error: answer.error, reason: answer.code, ...proof }))
     return
   }
   const nonce = randomBytes(16).toString('base64')

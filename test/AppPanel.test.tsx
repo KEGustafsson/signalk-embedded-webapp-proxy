@@ -935,7 +935,7 @@ describe('an open app', () => {
       expect.arrayContaining(['allow-same-origin', 'allow-modals', 'allow-downloads']),
     )
     expect(allowed.some((token) => /top-navigation|escape-sandbox/.test(token))).toBe(false)
-    expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
+    expect(frame).toHaveAttribute('referrerpolicy', 'same-origin')
   })
 
   it('can be reloaded, staying on the page it shows', async () => {

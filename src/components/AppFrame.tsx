@@ -31,7 +31,8 @@ export const AppFrame: React.FC<AppFrameProps> = ({ app, area, frameRef }) => {
         // Without allow-modals, confirm() silently answers "no", so "Delete" buttons do nothing.
         sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups"
         allow="fullscreen; clipboard-read; clipboard-write"
-        referrerPolicy="no-referrer"
+        // For the plugin only (see isFromHere). It does not pass it on to the app.
+        referrerPolicy="same-origin"
       />
     </div>
   )
