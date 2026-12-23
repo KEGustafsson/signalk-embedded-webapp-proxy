@@ -182,11 +182,9 @@ describe('routes', () => {
     it('is not opened by an error page of the app that was here before', async () => {
       start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
       const check = (id: string): Promise<globalThis.Response> =>
-        fetch(`${base}${PLUGIN}/proxy/0/`, {
-          headers: { 'X-Embedded-Webapp-Proxy-App': `${serverKey()} ${id}` },
-        })
+        fetch(`${base}${PLUGIN}/proxy/0/__ewp-check__?app=${id}`)
       expect((await check('old-id')).status).toBe(409)
-      expect((await check('')).status).toBe(204)
+      await expect((await check('')).json()).resolves.toEqual({ ready: true })
     })
 
     it('is found by its identity', async () => {

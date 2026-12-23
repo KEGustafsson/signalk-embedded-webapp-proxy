@@ -1,44 +1,45 @@
-import { createHash, randomBytes } from 'crypto'
+import { randomBytes } from 'crypto'
 import type { IncomingMessage, ServerResponse } from 'http'
 import { FAILURE_TEXT, type FailureReason } from './shared/failure'
 
-/** Set on every error this plugin answers itself, so its page can tell when the app is back. */
-export const ERROR_HEADER = 'X-Embedded-Webapp-Proxy-Error'
-
 /**
- * Marks a check of the error page, and names the app it belongs to, if it knows
- * one. The plugin answers a check itself. The app must not get it: a page
- * address may work only once, for example at the end of a login. And after a
- * change of the settings, the address can lead to another app.
+ * Where an error page asks whether its app is back: an address below the one of
+ * the app, which the plugin answers itself. The page does not ask at its own
+ * address, because that may work only once, for example at the end of a login.
  *
- * With HEAD, only the app at the address is checked, not whether it runs. If the
- * page has said that this is another app now, the browser is bound to that one.
+ * It asks relative to where the browser sees the app. That is right behind
+ * another web server, and when this Signal K server is itself an app of another
+ * one. And should another app get the question, it does no harm there.
  */
-export const APP_HEADER = 'X-Embedded-Webapp-Proxy-App'
+export const CHECK_PATH = '__ewp-check__'
 
-/**
- * Tells several Signal K servers with this plugin apart, also when one shows the
- * other as an app. It stays the same when the server is started again, so that
- * open pages still find it.
- */
-export function serverKey(req: IncomingMessage): string {
-  const host = String(req.headers?.host ?? '')
-  return createHash('sha256').update(host).digest('hex').slice(0, 8)
+export interface Check {
+  /** The app the page belongs to. Empty if it does not know one. */
+  app: string
+  /**
+   * The user has clicked "Try again". That opens the page whether the app runs or
+   * not, so it only matters which app is at the address.
+   */
+  again: boolean
 }
 
-/**
- * Read which app a check of an error page is about. The answer is empty if the
- * page knows no app, and undefined if this is no check, or one for the plugin of
- * another server, which is behind this one.
- */
-export function checkedApp(req: IncomingMessage): string | undefined {
-  const [server, app = ''] = String(req.headers?.[APP_HEADER.toLowerCase()] ?? '').split(' ')
-  return server === serverKey(req) ? app : undefined
+/** Read a check from the part of the address that follows the app. */
+export function readCheck(url: string | undefined): Check | undefined {
+  const [path, query] = (url ?? '').split('?', 2)
+  if (path !== `/${CHECK_PATH}`) return undefined
+  const values = new URLSearchParams(query)
+  return { app: values.get('app') ?? '', again: values.has('again') }
+}
+
+/** The app is back, or, after "Try again", still the same. */
+export function sendReady(res: ServerResponse): void {
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+  res.end('{"ready":true}')
 }
 
 export interface ErrorAnswer {
   status: number
-  /** Machine-readable cause, sent in {@link ERROR_HEADER}. */
+  /** Machine-readable cause, the `reason` of the JSON answer. */
   code: string
   /** The `error` text of the JSON answer. */
   error: string
@@ -183,33 +184,32 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // The page stays with its app. While the plugin restarts it waits, and when its
 // address leads to another app or none, it stops.
 //
-// "Try again" opens the page whether the app is back or not, so it only asks for
-// the app at this address (HEAD), which takes no time.
-//
-// The app gets none of these requests: the plugin answers them (see APP_HEADER).
-//
 // After a form could not be sent, "Try again" leads to the start page of the
 // app, because loading this page again would send the form once more.
 //
-// An error without a mark comes from Signal K, when the login has expired, or
-// from a web server in front of it. A redirect leads to the login page of that
-// server, which only the browser itself can open.
+// An answer that is not from the plugin comes from Signal K, when the login has
+// expired, or from a web server in front of it. A redirect leads to the login
+// page of that server, which only the browser itself can open.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),server=body.getAttribute('data-server'),running=false,over=false,opening=false,timer,late;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),running=false,over=false,opening=false,timer,late;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
 function say(text){if(state.textContent!==text)state.textContent=text}
 function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
+function read(r,clicked){
+if(r.type==='opaqueredirect'||r.status===401||r.status===403)return{ready:true};
+return r.json().catch(function(){if(clicked&&r.ok)return{ready:true};throw 0})}
 function check(clicked){
-var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
-return fetch(start||location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':server+' '+app}}).then(function(r){
-var now=r.headers.get('${ERROR_HEADER}');
+if(!address){go();return Promise.resolve()}
+var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
+return fetch(address+'?app='+encodeURIComponent(app)+(clicked?'&again':''),{cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
+r=response;return read(r,clicked)}).then(function(answer){
 if(over||opening&&!clicked)return;
-var login=r.status===401||r.status===403;
-if(!now&&!login&&r.status>=400)throw 0;
+var now=answer.reason,login=r.status===401||r.status===403;
+if(!now&&!answer.ready)throw 0;
 if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
@@ -222,7 +222,7 @@ else say('')
 }).catch(function(){if(!over&&(clicked||!opening))say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
 button.addEventListener('click',function(){clearTimeout(late);say('Opening\\u2026');check(true)});
-if(${JSON.stringify(NOT_CHECKED)}.indexOf(code)<0)timer=setInterval(function(){
+if(address&&${JSON.stringify(NOT_CHECKED)}.indexOf(code)<0)timer=setInterval(function(){
 if(running||document.hidden)return;
 running=true;check(false).then(function(){running=false})},5000);
 })();
@@ -230,19 +230,22 @@ running=true;check(false).then(function(){running=false})},5000);
 
 const OPENS_ITSELF = ' data-opens-itself'
 
+/** The start page of the app, relative to the address of the request. */
+function startPage(req: IncomingMessage & { originalUrl?: string }): string | undefined {
+  const found = /^\/[^?#]*?\/(?:proxy|open\/[^/?#]+)\/([^/?#]+)([^?#]*)/.exec(req.originalUrl ?? '')
+  if (!found) return undefined
+  const depth = found[2]!.split('/').length - 1
+  return depth === 0 ? `${found[1]!}/` : `./${'../'.repeat(depth - 1)}`
+}
+
 /**
  * How the page may be opened again. After a form could not be sent, only from
  * the start page of the app: loading the page again would send the form twice.
  */
-function wayBack(req: IncomingMessage & { originalUrl?: string }, answer: ErrorAnswer): string {
+function wayBack(req: IncomingMessage, answer: ErrorAnswer): string {
   if (req.method === 'GET') return answer.opensItself ? OPENS_ITSELF : ''
-  const [, place, rest] = /^\/[^?#]*?\/proxy\/([^/?#]+)([^?#]*)/.exec(req.originalUrl ?? '') ?? []
-  if (place === undefined || rest === undefined) return ''
-  // Relative, because the browser may see another address: behind another web
-  // server, or as an app of another Signal K server.
-  const depth = rest.split('/').length - 1
-  const start = depth === 0 ? `${place}/` : `./${'../'.repeat(depth - 1)}`
-  return ` data-start="${escapeHtml(start)}"`
+  const start = startPage(req)
+  return start === undefined ? '' : ` data-start="${escapeHtml(start)}"`
 }
 
 /** What the page does while it is open. */
@@ -255,13 +258,19 @@ function outlook(answer: ErrorAnswer, back: string): string {
     : '<p>This page tells you as soon as it is ready.</p>'
 }
 
-function renderPage(answer: ErrorAnswer, server: string, nonce: string, back: string): string {
+function renderPage(
+  answer: ErrorAnswer,
+  start: string | undefined,
+  nonce: string,
+  back: string,
+): string {
+  const check = start === undefined ? '' : ` data-check="${escapeHtml(start + CHECK_PATH)}"`
   const advice = answer.advice.map((line) => `<li>${escapeHtml(line)}</li>`).join('')
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(answer.title)}</title><style nonce="${nonce}">${PAGE_STYLE}</style></head>` +
-    `<body data-code="${escapeHtml(answer.code)}" data-server="${server}" data-app="${escapeHtml(answer.appId ?? '')}"${back}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
+    `<body data-code="${escapeHtml(answer.code)}" data-app="${escapeHtml(answer.appId ?? '')}"${check}${back}><main><h1>${escapeHtml(answer.title)}</h1><p>${escapeHtml(answer.message)}</p>` +
     `<ul>${advice}</ul>${outlook(answer, back)}<button id="retry" type="button">Try again</button>` +
     `<span id="state" role="status"></span></main>` +
     `<script nonce="${nonce}">${PAGE_SCRIPT}</script></body></html>`
@@ -270,7 +279,7 @@ function renderPage(answer: ErrorAnswer, server: string, nonce: string, back: st
 
 /** Send a readable page to a person, or JSON to a program. */
 export function sendError(req: IncomingMessage, res: ServerResponse, answer: ErrorAnswer): void {
-  const headers = { [ERROR_HEADER]: answer.code, 'Cache-Control': 'no-store' }
+  const headers = { 'Cache-Control': 'no-store' }
   if (!isPageLoad(req)) {
     res.writeHead(answer.status, { ...headers, 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ error: answer.error, reason: answer.code }))
@@ -282,5 +291,5 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
   })
-  res.end(renderPage(answer, serverKey(req), nonce, wayBack(req, answer)))
+  res.end(renderPage(answer, startPage(req), nonce, wayBack(req, answer)))
 }

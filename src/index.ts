@@ -7,13 +7,13 @@ import { Readable } from 'stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
 import {
-  APP_HEADER,
-  ERROR_HEADER,
-  checkedApp,
   CHANGED_ANSWER,
+  CHECK_PATH,
   NOT_STARTED_ANSWER,
+  readCheck,
   sendError,
-  serverKey,
+  sendReady,
+  type Check,
   unknownAppAnswer,
   unreachableAnswer,
   unusablePageAnswer,
@@ -463,7 +463,8 @@ function stripInvalidHeaders(req: IncomingMessage): void {
  * a Signal K server with this plugin, too. Each one has names of its own.
  */
 function bindingPrefix(req: IncomingMessage): string {
-  return `ewp-app-${serverKey(req)}-`
+  const host = firstHeaderValue(req.headers?.host)
+  return `ewp-app-${createHash('sha256').update(host).digest('hex').slice(0, 8)}-`
 }
 
 /**
@@ -1476,17 +1477,16 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
   const probeForPages = shareProbes((target) => probe(target, CHECK_TIMEOUT_MS, true))
 
-  /** Tell an error page whether its app is back. `meantFor` is empty if it knows no app. */
-  function answerCheck(req: Request, res: Response, index: number, meantFor: string): void {
+  /** Tell an error page whether its app is back. */
+  function answerCheck(req: Request, res: Response, index: number, check: Check): void {
     const appConfig = currentApps[index]
-    if (!appConfig || (meantFor && meantFor !== appIdentity(appConfig))) {
+    if (!appConfig || (check.app && check.app !== appIdentity(appConfig))) {
       sendError(req, res, CHANGED_ANSWER)
       return
     }
     // A webapp of this Signal K server is there as long as the server is.
-    if (req.method === 'HEAD' || appConfig.localPath) {
-      res.writeHead(204, { 'Cache-Control': 'no-store' })
-      res.end()
+    if (check.again || appConfig.localPath) {
+      sendReady(res)
       return
     }
     void probeForPages(statusTarget(appConfig)).then((result) => {
@@ -1497,8 +1497,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       }
       // An app without a start page is running, too. It may well have this page.
       if (result.online || result.reason === 'no-page') {
-        res.writeHead(204, { 'Cache-Control': 'no-store' })
-        res.end()
+        sendReady(res)
         return
       }
       sendError(req, res, unreachableAnswer(appConfig.name, appIdentity(appConfig), result.reason))
@@ -1607,16 +1606,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
               // fixRequestBody / Accept-Encoding — upgrades have no body and
               // no Content-Encoding to negotiate.
               proxyReqWs(proxyReq, req): void {
+                // Unlike for other requests, there is no socket yet.
+                proxyReq.once('socket', () => watchForTimeouts(proxyReq, req))
                 const defaultProto = isEncrypted(req) ? 'wss' : 'ws'
                 applyForwardedHeaders(proxyReq, req, defaultProto)
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
               proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
-                // Only this plugin may say that an answer is its own error. But
-                // a page of the same plugin behind this one waits for its answer.
-                if (req.headers?.[APP_HEADER.toLowerCase()] === undefined) {
-                  delete proxyRes.headers[ERROR_HEADER.toLowerCase()]
-                }
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {
@@ -1896,6 +1892,16 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         ).then((apps) => res.json(apps))
       })
 
+      router.get(`/open/:id/:place/${CHECK_PATH}`, (req: Request, res: Response): void => {
+        if (!started) {
+          sendError(req, res, NOT_STARTED_ANSWER)
+          return
+        }
+        const { id, place } = req.params
+        const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
+        answerCheck(req, res, index, readCheck(req.url.slice(req.url.indexOf(`/${CHECK_PATH}`)))!)
+      })
+
       // Where the panel opens an app. The address names the app itself, not its
       // place in the list, so it never leads to another one, however old it is.
       router.get('/open/:id/:place', (req: Request, res: Response): void => {
@@ -1905,10 +1911,6 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         }
         const { id, place } = req.params
         const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
-        if (checkedApp(req) !== undefined) {
-          answerCheck(req, res, index, '')
-          return
-        }
         const appConfig = currentApps[index]
         if (!appConfig) {
           sendError(req, res, CHANGED_ANSWER)
@@ -1950,11 +1952,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
             sendError(req, res, { ...NOT_STARTED_ANSWER, ...meant })
             return
           }
-          const meantFor = checkedApp(req)
-          if (meantFor !== undefined && currentApps[idx]) {
+          const check = readCheck(req.url)
+          if (check && currentApps[idx]) {
             // "Try again" after the page has said that this is another app now.
             // The user wants that one from now on.
-            if (req.method === 'HEAD' && !meantFor && bound.length > 0) {
+            if (check.again && !check.app && bound.length > 0) {
               const id = appIdentity(currentApps[idx])
               res.setHeader(
                 'Set-Cookie',
@@ -1963,7 +1965,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 ),
               )
             }
-            answerCheck(req, res, idx, meantFor)
+            answerCheck(req, res, idx, check)
             return
           }
           const appConfig = currentApps[idx]
