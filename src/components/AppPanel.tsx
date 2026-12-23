@@ -90,10 +90,11 @@ const AppPanel: React.FC = () => {
   }, [barShown])
 
   const reload = async (app: AppInfo): Promise<void> => {
-    const list = await refresh()
     const frame = frames.current.get(appKey(app))
+    const list = await refresh()
     // If another app has taken its place, the panel closes this one by itself.
-    if (!frame || (list && !list.some((other) => appRef(other) === appRef(app)))) return
+    if (list && !list.some((other) => appRef(other) === appRef(app))) return
+    if (!frame || frames.current.get(appKey(app)) !== frame) return
     try {
       // Without a list, the start page says what is wrong and waits.
       if (!list) throw new Error('Signal K does not answer')

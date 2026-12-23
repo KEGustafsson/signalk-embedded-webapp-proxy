@@ -127,9 +127,8 @@ const REWRITE_SCRIPT_OPEN = `<script ${REWRITE_SCRIPT_MARKER}>`
 // cannot be confused with a numeric index.
 const APP_PATH_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]*$/
 
-// Longer than for the list of apps: a slow app must not look as if it were off
-// to somebody who waits for it.
-const CHECK_TIMEOUT_MS = 10_000
+// How long a check of the error page may take. As long as connecting to an app.
+const CHECK_TIMEOUT_MS = CONNECT_TIMEOUT_MS
 
 const PROXY_SUBPATH = '/proxy'
 const PLUGIN_PATH_PREFIX = `/plugins/${PLUGIN_ID}`
@@ -567,6 +566,9 @@ function rewriteOriginHeader(
 // those as a generic "socket hang up", which would hide the actual cause.
 const timedOutRequests = new WeakSet<IncomingMessage>()
 
+// Requests that are waiting for a connection. The app cannot have got them yet.
+const unsentRequests = new WeakSet<IncomingMessage>()
+
 /** Give up on a device that does not accept the connection, and remember timeouts. */
 function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
   proxyReq.once('timeout', () => timedOutRequests.add(req))
@@ -576,10 +578,13 @@ function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
     timedOutRequests.add(req)
     proxyReq.destroy(new Error(`no connection after ${String(CONNECT_TIMEOUT_MS / 1000)} s`))
   }, CONNECT_TIMEOUT_MS)
-  const cancel = (): void => clearTimeout(timer)
+  unsentRequests.add(req)
   // A device can accept the connection and then never agree on encryption.
-  socket.once(proxyReq.protocol === 'https:' ? 'secureConnect' : 'connect', cancel)
-  socket.once('close', cancel)
+  socket.once(proxyReq.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
+    clearTimeout(timer)
+    unsentRequests.delete(req)
+  })
+  socket.once('close', () => clearTimeout(timer))
 }
 
 /** Wrap a log function so that it drops messages that keep repeating. */
@@ -775,14 +780,17 @@ function statusTarget(app: AppConfig): StatusTarget {
 }
 
 /**
- * Find an app by its identity. After a change of the settings, it may be at
- * another place than before, and another app at its old one. The place only
- * tells two entries with the same address apart.
+ * Find the entry that the panel means: the app with this identity at this place.
+ * An entry without a name of its own may have moved in the list since then.
  */
 function resolveAppIdentity(id: string, place: string, apps: (AppConfig | null)[]): number {
-  const isIt = (app: AppConfig | null | undefined): boolean => !!app && appIdentity(app) === id
+  const isNumber = /^\d+$/.test(place)
+  const isIt = (app: AppConfig | null | undefined): boolean =>
+    !!app && appIdentity(app) === id && (app.appPath === '') === isNumber
   const index = resolveAppIndex(place, apps)
-  return isIt(apps[index]) ? index : apps.findIndex(isIt)
+  if (isIt(apps[index])) return index
+  const matches = isNumber ? apps.flatMap((app, i) => (isIt(app) ? [i] : [])) : []
+  return matches.length === 1 ? matches[0]! : -1
 }
 
 /**
@@ -1329,7 +1337,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       res.end()
       return
     }
-    void probe(statusTarget(appConfig), CHECK_TIMEOUT_MS).then((result) => {
+    void probe(statusTarget(appConfig), CHECK_TIMEOUT_MS, true).then((result) => {
       if (currentApps[index] !== appConfig) {
         // The plugin was restarted in the meantime. The next check will tell.
         sendError(req, res, NOT_STARTED_ANSWER)
@@ -1521,7 +1529,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   return
                 }
                 const reason = timedOutRequests.has(req) ? 'timeout' : classifyError(err)
-                sendError(req, res, unreachableAnswer(appConfig.name, appId, reason))
+                sendError(req, res, {
+                  ...unreachableAnswer(appConfig.name, appId, reason),
+                  // Other pages may have done already what their address asks for.
+                  opensItself:
+                    unsentRequests.has(req) ||
+                    (req as Request).originalUrl === `${proxyPathPrefix}/`,
+                })
               },
             },
           })
@@ -1662,7 +1676,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       // place in the list, so it never leads to another one, however old it is.
       router.get('/open/:id/:place', (req: Request, res: Response): void => {
         if (!started) {
-          sendError(req, res, NOT_STARTED_ANSWER)
+          sendError(req, res, { ...NOT_STARTED_ANSWER, opensItself: true })
           return
         }
         const { id, place } = req.params

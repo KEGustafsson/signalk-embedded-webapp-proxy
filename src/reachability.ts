@@ -52,9 +52,15 @@ export type ProbeResult = { online: true } | { online: false; reason: FailureRea
 /**
  * Ask an app for its start page. Any answer except "not found" means that there
  * is something to open, even if it is an error or a redirect to a login page.
+ * With `allowSlow`, it is enough that the app has accepted the connection.
  */
-export function probe(target: ProbeTarget, timeoutMs = PROBE_TIMEOUT_MS): Promise<ProbeResult> {
+export function probe(
+  target: ProbeTarget,
+  timeoutMs = PROBE_TIMEOUT_MS,
+  allowSlow = false,
+): Promise<ProbeResult> {
   return new Promise<ProbeResult>((resolve) => {
+    let connected = false
     const secure = target.url.startsWith('https:')
     const request = (secure ? https : http).get(
       target.url,
@@ -71,8 +77,15 @@ export function probe(target: ProbeTarget, timeoutMs = PROBE_TIMEOUT_MS): Promis
         response.destroy()
       },
     )
+    request.on('socket', (socket) =>
+      socket.once(secure ? 'secureConnect' : 'connect', () => (connected = true)),
+    )
     // Also fires after `response.destroy()`. The promise is settled by then.
-    request.on('error', (err) => resolve({ online: false, reason: classifyError(err) }))
+    request.on('error', (err) => {
+      const reason = classifyError(err)
+      const isSlow = allowSlow && connected && reason === 'timeout'
+      resolve(isSlow ? { online: true } : { online: false, reason })
+    })
     // `get` throws for an address it cannot use at all.
   }).catch((err: unknown) => ({ online: false, reason: classifyError(err) }))
 }
