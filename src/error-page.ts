@@ -155,6 +155,9 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // to decide, says that the app is ready. It also opens the page again to show
 // another problem. If that has not helped, it waits before it does so again.
 //
+// While it opens the app, it does not check any more. An app that needs long for
+// its start page would otherwise have to begin again after each check.
+//
 // The page stays with its app. While the plugin restarts it waits, and when its
 // address leads to another app or none, it stops.
 //
@@ -172,7 +175,7 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,over=false,timer;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,over=false,opening=false,timer;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
@@ -184,22 +187,24 @@ try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catc
 return matchMedia('(prefers-color-scheme:dark)').matches}
 function paint(){body.classList.toggle('night',night())}
 paint();setInterval(paint,1000);
+function go(){opening=true;clearInterval(timer);say('Opening\\u2026');if(start)location.href=start;else location.reload()}
 function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
 return fetch(start||location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
-if(over)return;
+if(over||opening&&!clicked)return;
 var login=r.status===401||r.status===403;
 if(!now&&!login&&r.status>=400)throw 0;
 if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
-else if(clicked){if(start)location.href=start;else location.reload()}
+else if(clicked)go();
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
-else{say('');if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)location.reload()}
-}).catch(function(){if(!over)say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
+else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();
+else say('')
+}).catch(function(){if(!over&&(clicked||!opening))say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
 button.addEventListener('click',function(){say('Opening\\u2026');check(true)});
 if(${JSON.stringify(NOT_CHECKED)}.indexOf(code)<0)timer=setInterval(function(){

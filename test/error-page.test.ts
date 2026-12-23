@@ -256,6 +256,31 @@ describe('the script of the error page', () => {
     })
   })
 
+  it('gives the app the time it needs to open', async () => {
+    open('refused', 'id-1')
+    answers = [null]
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(state.textContent).toBe('Opening\u2026')
+    expect(checks).toBe(false)
+
+    // The user can be faster than a check that is under way.
+    open('refused', 'id-1')
+    answers = [null, null]
+    click()
+    await tick()
+    expect(requests).toHaveLength(2)
+    expect(reload).toHaveBeenCalledTimes(1)
+    // It was a download, for example, and the page is still here.
+    answers = [new Error('offline'), null]
+    click()
+    await settle()
+    expect(state.textContent).toBe('Signal K does not answer.')
+    click()
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(2)
+  })
+
   it('shows another problem when there is one', async () => {
     open('refused', 'id-1')
     // An app that hangs up is often about to be ready. Opening the page now could spoil it.

@@ -1351,6 +1351,75 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           expect(res.setHeader).not.toHaveBeenCalled()
         })
 
+        describe('at its proper address', () => {
+          const ROOT = '/plugins/signalk-embedded-webapp-proxy/proxy'
+          const ask = (
+            written: string,
+            rest: string,
+            headers = {},
+            appId = 'grafana',
+          ): Response => {
+            const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
+            const req = {
+              method: 'GET',
+              params: { appId },
+              baseUrl: `${ROOT}/${written}`,
+              originalUrl: `${ROOT}/${written}${rest}`,
+              url: rest.startsWith('/') ? rest : `/${rest}`,
+              headers: { host: 'boat:3000', ...headers },
+            } as unknown as Request
+            registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+            return res
+          }
+
+          it.each([
+            ['grafana', '', 'grafana/'],
+            ['grafana', '?a=/b/', 'grafana/?a=/b/'],
+            ['Grafana', '/', 'grafana/'],
+            ['gr%61fana', '/d/abc?x=1/2', 'grafana/d/abc?x=1/2'],
+            ['0', '//evil.example/x', 'grafana//evil.example/x'],
+          ])('which is not /%s%s', (written, rest, proper) => {
+            const appId = written === '0' ? '0' : decodeURIComponent(written)
+            for (const headers of [asPage, { referer: 'x' }, { 'sec-fetch-mode': 'cors' }]) {
+              const res = ask(written, rest, headers, appId)
+              const [status, sent] = (res.writeHead as jest.Mock).mock.calls[0] as [
+                number,
+                Record<string, string>,
+              ]
+              expect(status).toBe(307)
+              const from = `http://boat:3000${ROOT}/${written}${rest}`
+              expect(new URL(sent['Location']!, from).href).toBe(
+                `http://boat:3000${ROOT}/${proper}`,
+              )
+              expect(sent).not.toHaveProperty('Set-Cookie')
+            }
+            expect(proxies[0]).not.toHaveBeenCalled()
+            // Programs may not follow.
+            ask(written, rest, {}, appId)
+            expect(proxies[0]).toHaveBeenCalledTimes(1)
+          })
+
+          it('and leaves that one alone', () => {
+            ask('grafana', '/', asPage)
+            ask('1', '/x', asPage, '1')
+            expect(proxies[0]).toHaveBeenCalledTimes(1)
+            expect(proxies[1]).toHaveBeenCalledTimes(1)
+          })
+
+          it('also when it was bound before it had a name', () => {
+            const cookie = cookieFor('boat:3000').split(';')[0]!
+            const res = ask('0', '/', { ...asPage, cookie }, '0')
+            const [, sent] = (res.writeHead as jest.Mock).mock.calls[0] as [
+              number,
+              Record<string, string>,
+            ]
+            expect(sent['Set-Cookie']).toBe(cookieFor('boat:3000'))
+            // But first of all, it has to be the same app.
+            const other = ask('0', '/', { ...asPage, cookie: cookie.replace(/=.*/, '=other') }, '0')
+            expect(other.writeHead).toHaveBeenCalledWith(409, expect.anything())
+          })
+        })
+
         it('without getting in the way of another Signal K server', () => {
           // The same host with another port, or one that is an app here itself.
           const [other] = cookieFor('boat:3001').split(';')

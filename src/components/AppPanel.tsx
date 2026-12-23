@@ -2,13 +2,13 @@ import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
 import {
-  appIdentity,
   appKey,
   appRef,
   appUrl,
   loadEntries,
   remembered,
   saveEntries,
+  toRemember,
   type AppEntry,
   type AppInfo,
 } from './api'
@@ -75,7 +75,7 @@ const AppPanel: React.FC = () => {
     // would move to the other one when the chosen one is removed. And keep up
     // with changes of the way to reach the app.
     const [chosen, another] = remembered(apps, firstApp)
-    const next = !chosen ? firstApp : another ? null : appIdentity(chosen)
+    const next = !chosen ? firstApp : another ? null : toRemember(apps, chosen)
     if (next === firstApp) return
     setFirstApp(next)
     saveFirstApp(next)
@@ -175,10 +175,12 @@ const AppPanel: React.FC = () => {
 
   // Two entries that are the same cannot be told apart later.
   const canOpenFirst = (app: AppInfo): boolean =>
-    apps.filter((other) => appIdentity(other) === appIdentity(app)).length === 1
+    remembered(apps, toRemember(apps, app)).length === 1
+
+  const opensFirst = (app: AppInfo): boolean => remembered(apps, firstApp).includes(app)
 
   const toggleOpensFirst = (app: AppInfo): void => {
-    const next = firstApp === appIdentity(app) ? null : appIdentity(app)
+    const next = opensFirst(app) ? null : toRemember(apps, app)
     setFirstApp(next)
     saveFirstApp(next)
   }
@@ -329,7 +331,7 @@ const AppPanel: React.FC = () => {
           night={night}
           onToggleNight={toggleNight}
           fullScreen={fullScreen.active}
-          opensFirst={firstApp === appIdentity(current)}
+          opensFirst={opensFirst(current)}
           onHome={() => open(null)}
           onOpen={switchTo}
           onReload={() => void reload(current)}
