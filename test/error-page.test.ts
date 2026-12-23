@@ -251,10 +251,42 @@ describe('the script of the error page', () => {
     expect(requests).toHaveLength(1)
   })
 
+  it.each([true, false])(
+    'does not take an expired login for an app that is back (opens itself: %s)',
+    async (opensItself) => {
+      open('refused', 'id-1', 'navigate', opensItself)
+      answers = [401, 403, 'refused', 401]
+      for (const text of [
+        'Please log in to Signal K again.',
+        'Please log in to Signal K again.',
+        '',
+      ]) {
+        await tick()
+        expect(state.textContent).toBe(text)
+      }
+      expect(reload).not.toHaveBeenCalled()
+      // Signal K then asks for the login.
+      click()
+      await settle()
+      expect(reload).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('forgets an old message while an app is still starting', async () => {
+    open('refused', 'id-1')
+    answers = [new Error('offline'), 'closed']
+    await tick()
+    expect(state.textContent).toBe('Signal K does not answer.')
+    await tick()
+    expect(state.textContent).toBe('')
+    expect(reload).not.toHaveBeenCalled()
+  })
+
   it('says what it is waiting for, as long as that is true', async () => {
     open('refused', 'id-1')
-    answers = ['not-started', new Error('offline'), 'not-started', 502, 'refused', null]
-    for (let i = 0; i < 2; i++) {
+    answers = ['not-started', new Error('offline'), 'not-started', 502, 'not-started', 404]
+    answers.push('refused', null)
+    for (let i = 0; i < 3; i++) {
       await tick()
       expect(state.textContent).toBe('Signal K is still starting this plugin.')
       await tick()
