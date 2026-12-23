@@ -1565,20 +1565,25 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
               'a=1',
             ])
             expect(passOn({ 'set-cookie': ['a=1'] }, {})['set-cookie']).toEqual(['a=1'])
-            // Only for places that were compared: the number may still belong to another app.
+            // Only as the place is written: the name may belong to another app now.
             expect(passOn(page, { params: { appId: '0' } })['set-cookie']).toEqual([
               'a=1',
               byNumber,
-              byName,
             ])
           })
 
           it('but not if its place was given to another app meanwhile', () => {
             const late = { 'x-ewp-page': '1' }
-            plugin.start({ apps: [...apps].reverse() }, jest.fn())
-            expect(passOn(late, {})).not.toHaveProperty('set-cookie')
-            plugin.start({ apps }, jest.fn())
-            expect(passOn(late, {})).toHaveProperty('set-cookie')
+            const [grafana, ...others] = apps
+            const isBound = (now: object[]): boolean => {
+              plugin.start({ apps: now }, jest.fn())
+              return 'set-cookie' in passOn(late, {})
+            }
+            // The place is the name in the address, not the number of the app.
+            expect(isBound([{ ...grafana, appPath: 'charts' }, ...others])).toBe(false)
+            expect(isBound([{ ...grafana, url: 'http://localhost:9000' }])).toBe(false)
+            expect(isBound(others)).toBe(false)
+            expect(isBound([...others, grafana!])).toBe(true)
           })
 
           it.each(['GET', 'POST'])('so that no other app gets the checks (%s)', (method) => {

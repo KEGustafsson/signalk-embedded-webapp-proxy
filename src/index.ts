@@ -1584,22 +1584,20 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 }
 
                 // An error page of another Signal K server. It stays open and
-                // asks about its app, so its place is bound to that server. This
-                // replaces no binding: a request with another one does not get
-                // here. Browsers send it even when another site leads here,
-                // except with a form. And if the page has taken so long that
-                // its place belongs to another app now, it is not bound.
-                if (
-                  proxyRes.headers[PAGE_MARK] &&
-                  proxies[appIndex]?.appId === appId &&
-                  (req.method === 'GET' || isFromHere(req))
-                ) {
-                  proxyRes.headers['set-cookie'] = [
-                    ...(proxyRes.headers['set-cookie'] ?? []),
-                    ...placesOf(firstHeaderValue((req as Request).params['appId']), appConfig).map(
-                      (place) => bindingCookie(req, place, appId),
-                    ),
-                  ]
+                // asks about its app, so its place is bound to that server, as
+                // it is written in the address (number or name). This replaces
+                // no binding: a request with another one does not get here.
+                // Browsers send it even when another site leads here, except
+                // with a form. And if the page has taken so long that its place
+                // belongs to another app now, it is not bound.
+                if (proxyRes.headers[PAGE_MARK] && (req.method === 'GET' || isFromHere(req))) {
+                  const place = firstHeaderValue((req as Request).params['appId'])
+                  if (proxies[resolveAppIndex(place, currentApps)]?.appId === appId) {
+                    proxyRes.headers['set-cookie'] = [
+                      ...(proxyRes.headers['set-cookie'] ?? []),
+                      bindingCookie(req, place.toLowerCase(), appId),
+                    ]
+                  }
                 }
 
                 // HTML responses get the rewrite script injected (and any
