@@ -1318,17 +1318,32 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           }
           expect(current()).not.toHaveBeenCalled()
 
-          // "Try again" does.
-          const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
-          const req = {
-            method: 'GET',
-            params: { appId: 'grafana' },
-            ...checkOf('', { again: true, host: 'boat:3000' }),
-            headers: { host: 'boat:3000', cookie: pair },
-          } as unknown as Request
-          registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+          // Only the user does, and only for the app that the page has named.
+          const page = (visit(pair!, asPage).res.end as jest.Mock).mock.calls[0]![0] as string
+          expect(page).toContain('“Grafana” is at this address now.')
+          expect(page).toContain('>Open “Grafana”</button>')
+          const named = / data-app="(\w+)"/.exec(page)![1]!
+          const click = (app: string): { res: Response; setHeader: jest.Mock } => {
+            const setHeader = jest.fn()
+            const res = Object.assign(mockErrorResponse(), { setHeader })
+            const req = {
+              method: 'GET',
+              params: { appId: 'grafana' },
+              ...checkOf(app, { again: true, host: 'boat:3000' }),
+              headers: { host: 'boat:3000', cookie: pair },
+            } as unknown as Request
+            registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+            return { res, setHeader }
+          }
+          // The page knows no app, or the settings were changed once more.
+          expect(click('').setHeader).not.toHaveBeenCalled()
+          const other = click('another')
+          expect(other.setHeader).not.toHaveBeenCalled()
+          expect(errorBody(other.res)).toMatchObject({ reason: 'changed' })
+
+          const { res, setHeader } = click(named)
           expect(res.end).toHaveBeenCalledWith(READY)
-          const [, cookies] = res.setHeader.mock.calls[0] as [string, string[]]
+          const [, cookies] = setHeader.mock.calls[0] as [string, string[]]
           visit(cookies[0]!.split(';')[0]!, asPage)
           expect(current()).toHaveBeenCalledTimes(1)
         })
@@ -1389,12 +1404,15 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             }
             expect(proxies.at(-1)).not.toHaveBeenCalled()
 
-            // "Try again" is for the place, whichever way it is written.
+            // The user's decision is for the place, whichever way it is written.
+            const list = { json: jest.fn() } as unknown as Response
+            registeredGetHandlers.get('/apps')!({} as Request, list)
+            const [{ id }] = (list.json as jest.Mock).mock.calls[0][0] as [{ id: string }]
             for (const written of ['grafana', '0']) {
               const again = ask(
                 written,
                 cookie,
-                checkOf('', { again: true, host: 'boat:3000', place: written }),
+                checkOf(id, { again: true, host: 'boat:3000', place: written }),
               )
               const [, cookies] = (again.setHeader as jest.Mock).mock.calls[0] as [string, string[]]
               const bound = cookies.map((line) => line.split(';')[0]).join('; ')

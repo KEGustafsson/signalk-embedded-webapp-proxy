@@ -101,7 +101,7 @@ While an app is open, a bar above it lets you:
 - **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
 - **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser. After a change of its address or of how it is reached, the panel asks you to choose again.
 
-If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return with the Back button, it shows that app again.
+If only one app is configured, it opens right away, unless you had chosen another one to see first. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return with the Back button, it shows that app again.
 
 If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers. Only where opening the page a second time could do harm, for example in the middle of a login, it says that the app is ready and leaves the rest to you.
 
