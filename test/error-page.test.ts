@@ -122,10 +122,19 @@ describe('the script of the error page', () => {
   let repaint: Listener
   /** What the page around the error page looks like. Missing when it is opened on its own. */
   let panel: { isNight: boolean } | undefined
+  let lastTimer = 0
+  let timers: Map<number, { at: number; run: Listener }>
   /** Classes the script has set on the page. */
   let marks: string[]
 
   const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+  const pass = (ms: number): void => {
+    clock += ms
+    for (const [id, { at, run }] of timers) {
+      if (at <= clock && timers.delete(id)) run()
+    }
+  }
 
   /** An answer that arrives when the test wants it to. */
   function later(): [Promise<Answer>, (answer: Answer) => Promise<void>] {
@@ -157,6 +166,7 @@ describe('the script of the error page', () => {
     checks = false
     wwwAuthenticate = null
     clock = 0
+    timers = new Map()
     marks = []
     page = { href: '/proxy/grafana/', reload }
     const button = { addEventListener: (_: string, listener: Listener) => (click = listener) }
@@ -200,7 +210,7 @@ describe('the script of the error page', () => {
       }
       checks = true
       tick = async () => {
-        clock += ms
+        pass(ms)
         if (checks) check()
         await settle()
       }
@@ -219,8 +229,11 @@ describe('the script of the error page', () => {
       fetch: fetchPage,
       setInterval,
       clearInterval: (timer: number) => timer === 1 && (checks = false),
-      setTimeout,
-      clearTimeout,
+      setTimeout: (run: Listener, ms: number): number => {
+        timers.set(++lastTimer, { at: clock + ms, run })
+        return lastTimer
+      },
+      clearTimeout: (id: number) => timers.delete(id),
       AbortController,
     })
   }
@@ -272,9 +285,12 @@ describe('the script of the error page', () => {
     expect(requests).toHaveLength(2)
     expect(reload).toHaveBeenCalledTimes(1)
     // It was a download, for example, and the page is still here.
+    pass(20_000)
+    expect(state.textContent).toBe('If nothing happens, go back or try again.')
     answers = [new Error('offline'), null]
     click()
     await settle()
+    pass(20_000)
     expect(state.textContent).toBe('Signal K does not answer.')
     click()
     await settle()

@@ -156,7 +156,8 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // another problem. If that has not helped, it waits before it does so again.
 //
 // While it opens the app, it does not check any more. An app that needs long for
-// its start page would otherwise have to begin again after each check.
+// its start page would otherwise have to begin again after each check. If it is
+// a download, the page stays.
 //
 // The page stays with its app. While the plugin restarts it waits, and when its
 // address leads to another app or none, it stops.
@@ -175,7 +176,7 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,over=false,opening=false,timer;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,over=false,opening=false,timer,late;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
@@ -187,7 +188,7 @@ try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catc
 return matchMedia('(prefers-color-scheme:dark)').matches}
 function paint(){body.classList.toggle('night',night())}
 paint();setInterval(paint,1000);
-function go(){opening=true;clearInterval(timer);say('Opening\\u2026');if(start)location.href=start;else location.reload()}
+function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
 function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
 return fetch(start||location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
@@ -206,7 +207,7 @@ else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();
 else say('')
 }).catch(function(){if(!over&&(clicked||!opening))say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
-button.addEventListener('click',function(){say('Opening\\u2026');check(true)});
+button.addEventListener('click',function(){clearTimeout(late);say('Opening\\u2026');check(true)});
 if(${JSON.stringify(NOT_CHECKED)}.indexOf(code)<0)timer=setInterval(function(){
 if(running||document.hidden)return;
 running=true;check(false).then(function(){running=false})},5000);
