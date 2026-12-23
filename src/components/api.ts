@@ -8,8 +8,10 @@ export const SETTINGS_HREF = `#/serverConfiguration/plugins/${PLUGIN_ID}`
 
 export interface AppInfo {
   index: number
-  /** Stays the same only as long as the app leads to the same place. */
+  /** Stays the same only as long as the app leads to the same place in the same way. */
   id: string
+  /** The same, but only for the place. For what the browser remembers. */
+  addressId: string
   name: string
   appPath?: string
 }
@@ -24,7 +26,7 @@ export type AppStatus =
  * after a change of the order, an old bookmark must not open another app.
  */
 export function appKey(app: AppInfo): string {
-  return app.appPath ?? `_${String(app.index)}-${app.id}`
+  return app.appPath ?? `_${String(app.index)}-${app.addressId}`
 }
 
 /** An app at its place. Changes when the place leads to another app. */
@@ -34,7 +36,7 @@ export function appRef(app: AppInfo): string {
 
 /** Finds an app again wherever it is in the list, but not another one in its place. */
 export function appIdentity(app: AppInfo): string {
-  return `${app.appPath ?? ''} ${app.id}`
+  return `${app.appPath ?? ''} ${app.addressId}`
 }
 
 /** Leads to this app only, even when another one has taken its place by now. */

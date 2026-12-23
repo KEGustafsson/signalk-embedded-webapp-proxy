@@ -36,8 +36,9 @@ export function useApps(openApp: string | null): {
       if (isOutdated()) return 'outdated'
       // Keep the same list if nothing has changed, so that nothing is drawn again.
       setApps((known) => (JSON.stringify(known) === JSON.stringify(list) ? known : list))
-      setState('ready')
+      // In this order: older versions of React draw the panel after each one.
       setLoginExpired(false)
+      setState('ready')
       return list
     } catch (error) {
       if (isOutdated()) return 'outdated'
@@ -88,7 +89,9 @@ export function useOpenApp(
   meant: string | null,
 ): { app: AppInfo | undefined; gone: AppInfo | null } {
   const [opened, setOpened] = React.useState<AppInfo | null>(() =>
-    key !== null && meant !== null ? { index: -1, id: meant, name: 'The app', appPath: key } : null,
+    key !== null && meant !== null
+      ? { index: -1, id: meant, addressId: '', name: 'The app', appPath: key }
+      : null,
   )
   const found = apps.find((app) => appKey(app) === key)
   const isGone = isReady && opened !== null && appKey(opened) === key && found?.id !== opened.id

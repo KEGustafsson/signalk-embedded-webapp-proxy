@@ -20,12 +20,15 @@ const PAGE = '#/e/signalk_embedded_webapp_proxy'
 const addressOf = (app?: string): string => `/admin/${app ? `?app=${app}` : ''}${PAGE}`
 const goTo = (address: string): void => window.history.replaceState(null, '', address)
 
+/** An app whose way to reach it has never been changed. */
+const asIs = (app: Omit<AppInfo, 'addressId'>): AppInfo => ({ addressId: app.id, ...app })
+
 const APPS: AppInfo[] = [
   { index: 0, id: 'id0', name: 'Grafana', appPath: 'grafana' },
   { index: 1, id: 'id1', name: 'Portainer', appPath: 'portainer' },
   { index: 2, id: 'id2', name: 'Node-RED' },
   { index: 3, id: 'id3', name: 'Freeboard', appPath: 'freeboard' },
-]
+].map(asIs)
 
 let status: AppStatus[]
 let appsAnswer: () => Promise<unknown>
@@ -211,7 +214,7 @@ describe('the list of apps', () => {
 
 describe('when the settings are changed on another device', () => {
   const numbered = (names: string[]): AppInfo[] =>
-    names.map((name, index) => ({ index, id: `id of ${name}`, name }))
+    names.map((name, index) => asIs({ index, id: `id of ${name}`, name }))
 
   beforeEach(() => void jest.useFakeTimers())
   afterEach(() => void jest.useRealTimers())
@@ -345,13 +348,15 @@ describe('when the settings are changed on another device', () => {
   })
 
   it('does not reload the app that the user has opened meanwhile at the same place', async () => {
-    const [first, second] = ['old', 'new'].map((id) => ({
-      index: 0,
-      id,
-      name: `The ${id} one`,
-      appPath: 'tools',
-    }))
-    const other = { index: 1, id: 'other', name: 'Other' }
+    const [first, second] = ['old', 'new'].map((id) =>
+      asIs({
+        index: 0,
+        id,
+        name: `The ${id} one`,
+        appPath: 'tools',
+      }),
+    )
+    const other = asIs({ index: 1, id: 'other', name: 'Other' })
     await renderPanel([first!, other])
     fireEvent.click(tile('The old one'))
     await wait(0)
@@ -542,6 +547,32 @@ describe('what is shown first', () => {
     expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/open/id2/0`)
   })
 
+  it('remembers the choice when only the way to reach the app is changed', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Node-RED'))
+    openMenu('Node-RED')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
+    const bookmark = window.location.href
+    cleanup()
+    goTo(addressOf())
+    const changed = APPS.map((app) => ({ ...app, id: `new ${app.id}` }))
+    await renderPanel(changed)
+    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/open/new id2/2`)
+    // So do bookmarks of an app that has no name in links.
+    expect(window.location.href).toBe(bookmark)
+  })
+
+  it('closes a running app when the way to reach it is changed', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Node-RED'))
+    await settle()
+    serve(APPS.map((app) => ({ ...app, id: `new ${app.id}` })))
+    fireEvent(document, new Event('visibilitychange'))
+    await settle()
+    expect(document.querySelector('iframe')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Node-RED was closed')
+  })
+
   it('forgets a choice that fits two entries, and does not offer it for them', async () => {
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
     await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Twin' }])
@@ -719,6 +750,15 @@ describe('the keyboard focus', () => {
     openMenu('Grafana')
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
     expect(screen.getByRole('button', { name: 'More for Grafana' })).toHaveFocus()
+  })
+
+  it('comes back from an app that is hidden now', async () => {
+    await renderPanel()
+    fireEvent.click(tile('Grafana'))
+    // The user has worked in the app. Hiding it does not take the focus from it.
+    screen.getByTitle('Grafana').focus()
+    await goBack()
+    expect(screen.getByRole('heading', { name: 'Apps' })).toHaveFocus()
   })
 
   it('is not taken from the rest of the admin page', async () => {

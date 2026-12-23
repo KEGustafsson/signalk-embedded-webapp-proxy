@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import type { Plugin, ServerAPI } from '@signalk/server-api'
 import type { IRouter, Request, Response } from 'express'
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'http'
@@ -63,7 +64,7 @@ const UNUSABLE_PAGE: unknown = expect.objectContaining({
 /** The list of apps without the generated ids, which most tests are not about. */
 function listedApps(res: Response): unknown {
   const list = (res.json as jest.Mock).mock.calls[0][0] as Record<string, unknown>[]
-  return list.map(({ id: _id, ...app }) => app)
+  return list.map(({ id: _id, addressId: _addressId, ...app }) => app)
 }
 
 type ProxyReqFn = (proxyReq: { setHeader: jest.Mock; once: jest.Mock }, req: unknown) => void
@@ -1265,7 +1266,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             method: 'GET',
             params: { appId: 'grafana' },
             url: '/api',
-            headers: { cookie, ...headers },
+            headers: { host: 'boat:3000', cookie, ...headers },
           } as unknown as Request
           registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
           return { req, res }
@@ -1282,38 +1283,55 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           plugin.start({ apps }, jest.fn())
         })
 
+        const cookieFor = (host: string, id = ids[0]!): string => {
+          const res = open(id, 'grafana', { host })
+          const headers = (res.writeHead as jest.Mock).mock.calls[0]![1] as Record<string, string>
+          return headers['Set-Cookie']!
+        }
+
         it('with a cookie that the app does not get', () => {
-          const [, headers] = (open(ids[0]!, 'grafana').writeHead as jest.Mock).mock.calls[0] as [
-            number,
-            Record<string, string>,
-          ]
-          expect(headers['Set-Cookie']).toBe(
-            `ewp-app=${ids[0]}; Path=${PATH}; HttpOnly; SameSite=Lax`,
-          )
-          const { req } = visit(`a=1; ewp-app=${ids[0]}; b="x=y"; ewp-app`)
+          const [pair, ...attributes] = cookieFor('boat:3000').split('; ')
+          expect(pair).toMatch(new RegExp(`^ewp-app-[0-9a-f]{8}=${ids[0]}$`))
+          expect(attributes).toEqual([`Path=${PATH}`, 'HttpOnly', 'SameSite=Lax'])
+          const { req } = visit(`a=1; ${pair}; b="x=y"; ewp-app`)
           expect(proxies[0]).toHaveBeenCalledTimes(1)
           expect(req.headers.cookie).toBe('a=1; b="x=y"; ewp-app')
-          expect(visit(`ewp-app=${ids[0]}`).req.headers).toEqual({})
+          expect(visit(pair!).req.headers).toEqual({ host: 'boat:3000' })
           expect(proxies[0]).toHaveBeenCalledTimes(2)
         })
 
         it('so that another app at the same address gets nothing from its pages', () => {
+          const [pair] = cookieFor('boat:3000').split(';')
           plugin.start({ apps: [{ ...apps[0], url: 'http://localhost:9000' }] }, jest.fn())
-          const { res } = visit(`ewp-app=${ids[0]}; session=secret`)
-          expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
-          expect(errorBody(res)).toMatchObject({ reason: 'changed' })
-          expect(res.setHeader).not.toHaveBeenCalled()
-          expect(proxies.at(-1)).not.toHaveBeenCalled()
+          const current = (): jest.Mock => proxies.at(-1)!
+          for (const headers of [{}, asPage, { ...asPage, 'sec-fetch-dest': 'empty' }]) {
+            const { res } = visit(`${pair}; session=secret`, headers)
+            expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
+            // One page must not open the way for the others.
+            expect(res.setHeader).not.toHaveBeenCalled()
+          }
+          expect(current()).not.toHaveBeenCalled()
 
-          // Somebody who opens a page is told once. After that, it is their decision.
-          const page = visit(`ewp-app=${ids[0]}`, asPage).res
-          expect(page.writeHead).toHaveBeenCalledWith(409, expect.anything())
-          expect(page.setHeader).toHaveBeenCalledWith(
-            'Set-Cookie',
-            `ewp-app=; Path=${PATH}; HttpOnly; SameSite=Lax; Max-Age=0`,
-          )
-          visit('session=secret', asPage)
-          expect(proxies.at(-1)).toHaveBeenCalledTimes(1)
+          // "Try again" does.
+          const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
+          const req = {
+            method: 'HEAD',
+            params: { appId: 'grafana' },
+            headers: { host: 'boat:3000', cookie: pair, 'x-embedded-webapp-proxy-app': '' },
+          } as unknown as Request
+          registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+          expect(res.writeHead).toHaveBeenCalledWith(204, expect.anything())
+          const [, cookie] = res.setHeader.mock.calls[0] as [string, string]
+          visit(cookie.split(';')[0]!, asPage)
+          expect(current()).toHaveBeenCalledTimes(1)
+        })
+
+        it('without getting in the way of another Signal K server', () => {
+          // The same host with another port, or one that is an app here itself.
+          const [other] = cookieFor('boat:3001').split(';')
+          const { req } = visit(`${other!.replace(/=.*/, '=its-own-app')}`)
+          expect(proxies[0]).toHaveBeenCalledTimes(1)
+          expect(req.headers.cookie).toContain('its-own-app')
         })
       })
 
@@ -1611,11 +1629,45 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         mockServer.emit('upgrade', req, socket, Buffer.alloc(0))
         return req
       }
-      connect('ewp-app=another')
+      const ours = `ewp-app-${createHash('sha256').update('').digest('hex').slice(0, 8)}`
+      connect(`${ours}=another`)
       expect(dummyProxy.upgrade).not.toHaveBeenCalled()
       expect(socket.end).toHaveBeenCalled()
       expect(connect('a=1').headers.cookie).toBe('a=1')
       expect(dummyProxy.upgrade).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves connections to the new settings when its old listener cannot be removed', () => {
+      // Signal K 2.13 starts plugins before its own WebSocket server, which then
+      // takes the listeners that are there for itself.
+      mockServer.removeListener = () => mockServer
+      const [before, after] = [jest.fn(), jest.fn()].map((upgrade) =>
+        Object.assign(jest.fn(), { upgrade }),
+      )
+      mockCreateProxyMiddleware
+        .mockReturnValueOnce(before as unknown as MockProxyMiddleware)
+        .mockReturnValueOnce(after as unknown as MockProxyMiddleware)
+      const plugin = pluginFactory(appWithServer)
+      plugin.start(oneApp(), jest.fn())
+      plugin.start(oneApp({ url: 'http://localhost:9001' }), jest.fn())
+      const socket = { write: jest.fn(), end: jest.fn() }
+      const connect = (): void => {
+        const url = '/plugins/signalk-embedded-webapp-proxy/proxy/0/ws'
+        mockServer.emit('upgrade', { url, headers: {} }, socket, Buffer.alloc(0))
+      }
+      connect()
+      expect(before!.upgrade).not.toHaveBeenCalled()
+      expect(after!.upgrade).toHaveBeenCalledTimes(1)
+      expect(socket.end).not.toHaveBeenCalled()
+      void plugin.stop()
+      // Both listeners are still there. A second answer would be an error that
+      // nobody handles, and end the server.
+      const closing = Object.assign(socket, { writableEnded: false })
+      closing.end.mockImplementation(() => (closing.writableEnded = true))
+      connect()
+      expect(after!.upgrade).toHaveBeenCalledTimes(1)
+      expect(socket.write).toHaveBeenCalledTimes(1)
+      expect(socket.end).toHaveBeenCalledTimes(1)
     })
 
     it('routes upgrade to correct proxy by index', () => {
@@ -1925,10 +1977,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
     it('upgrade handler from previous start does not observe new-config state', () => {
       // Lifecycle invariant: each start() captures its proxies/apps in a
-      // closure-local snapshot. If we kept the old listener installed (we
-      // don't — the rebuild removes it) but somehow re-fired it after a
-      // second start(), it would still resolve against the original arrays
-      // it was built for, not the freshly-installed state.
+      // closure-local snapshot. The rebuild removes the old listener, but
+      // Signal K 2.13 can keep it. It then must not mix old and new state,
+      // and not answer for the new listener, which gets the same request.
       const firstProxy: MockProxyMiddleware = jest.fn()
       firstProxy.upgrade = jest.fn()
       const secondProxy: MockProxyMiddleware = jest.fn()
@@ -1946,9 +1997,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       // Second start with a DIFFERENT app at index 0
       plugin.start({ apps: [{ name: 'B', url: 'http://host-b:8080' }] }, jest.fn())
 
-      // Fire the first listener manually (simulates a request that landed
-      // mid-restart). It should still dispatch to the proxies captured at
-      // its build time — i.e. firstProxy — not the newly-installed ones.
+      // Fire the first listener manually, like a server that has kept it.
       const mockReq = {
         url: '/plugins/signalk-embedded-webapp-proxy/proxy/0/ws',
         headers: {},
@@ -1956,8 +2005,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const mockSocket = { write: jest.fn(), end: jest.fn() } as unknown as Socket
       firstHandler(mockReq, mockSocket, Buffer.alloc(0))
 
-      expect(firstProxy.upgrade).toHaveBeenCalledTimes(1)
+      expect(firstProxy.upgrade).not.toHaveBeenCalled()
       expect(secondProxy.upgrade).not.toHaveBeenCalled()
+      const { write, end } = mockSocket as unknown as { write: jest.Mock; end: jest.Mock }
+      expect(write).not.toHaveBeenCalled()
+      expect(end).not.toHaveBeenCalled()
     })
   })
 

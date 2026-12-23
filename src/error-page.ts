@@ -11,7 +11,8 @@ export const ERROR_HEADER = 'X-Embedded-Webapp-Proxy-Error'
  * address may work only once, for example at the end of a login. And after a
  * change of the settings, the address can lead to another app.
  *
- * With HEAD, only the app at the address is checked, not whether it runs.
+ * With HEAD, only the app at the address is checked, not whether it runs. If the
+ * page knows no app, the browser is from then on meant for the app that is there.
  */
 export const APP_HEADER = 'X-Embedded-Webapp-Proxy-App'
 
@@ -116,6 +117,8 @@ export function unknownAppAnswer(appId: string): ErrorAnswer {
 export function isPageLoad(req: IncomingMessage): boolean {
   if (req.method !== 'GET' && req.method !== 'POST') return false
   if (!String(req.headers?.accept ?? '').includes('text/html')) return false
+  // With a service worker, the destination of a page is not sent.
+  if (req.headers['sec-fetch-mode'] === 'navigate') return true
   const destination = req.headers['sec-fetch-dest']
   if (destination === undefined) return req.headers['upgrade-insecure-requests'] === '1'
   return ['document', 'iframe', 'frame'].includes(String(destination))
