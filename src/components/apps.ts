@@ -16,6 +16,8 @@ export function useApps(openApp: string | null): {
   apps: AppInfo[]
   state: LoadState
   retry: () => void
+  /** Reads the list again, and leaves the known one on screen until then. */
+  refresh: () => void
 } {
   const [apps, setApps] = React.useState<AppInfo[]>([])
   const [state, setState] = React.useState<LoadState>('loading')
@@ -55,12 +57,14 @@ export function useApps(openApp: string | null): {
     }
   }, [openApp, attempt])
 
+  const refresh = React.useCallback(() => setAttempt((count) => count + 1), [])
+
   const retry = React.useCallback(() => {
     setState('loading')
-    setAttempt((count) => count + 1)
-  }, [])
+    refresh()
+  }, [refresh])
 
-  return { apps, state, retry }
+  return { apps, state, retry, refresh }
 }
 
 /**

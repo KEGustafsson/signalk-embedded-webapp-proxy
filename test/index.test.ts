@@ -1,7 +1,7 @@
 import type { Plugin, ServerAPI } from '@signalk/server-api'
 import type { IRouter, Request, Response } from 'express'
-import type { IncomingMessage, Server } from 'http'
-import type { Socket } from 'net'
+import http, { type IncomingMessage, type Server } from 'http'
+import type { AddressInfo, Socket } from 'net'
 import { EventEmitter } from 'events'
 
 type MiddlewareFn = (req: Request, res: Response, next: () => void) => void
@@ -1119,35 +1119,71 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(mockRes.writeHead).toHaveBeenCalledWith(404, expect.anything())
     })
 
-    it('passes on a check of the error page only to the app it belongs to', () => {
-      const proxy = jest.fn() as unknown as MockProxyMiddleware
-      mockCreateProxyMiddleware.mockReturnValue(proxy)
-      plugin.start(oneApp({ appPath: 'grafana' }), jest.fn())
-      plugin.registerWithRouter!(mockRouter)
-      const appsRes = { json: jest.fn() } as unknown as Response
-      registeredGetHandlers.get('/apps')!({} as Request, appsRes)
-      const [{ id }] = (appsRes.json as jest.Mock).mock.calls[0][0] as [{ id: string }]
+    describe('a check of the error page', () => {
+      let proxy: jest.Mock
+      let server: http.Server
+      let url: string
+      let status: number
 
-      const check = (): { req: Request; res: Response } => {
+      beforeEach(async () => {
+        proxy = jest.fn()
+        mockCreateProxyMiddleware.mockReturnValue(proxy as unknown as MockProxyMiddleware)
+        status = 200
+        server = http.createServer((_, res) => void res.writeHead(status).end())
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+        url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        plugin.start(oneApp({ appPath: 'grafana', url }), jest.fn())
+        plugin.registerWithRouter!(mockRouter)
+      })
+      afterEach(() => void server.close())
+
+      const readId = (): string => {
+        const res = { json: jest.fn() } as unknown as Response
+        registeredGetHandlers.get('/apps')!({} as Request, res)
+        return (res.json as jest.Mock).mock.calls[0][0][0].id as string
+      }
+      const check = async (id: string, meanwhile = (): void => undefined): Promise<Response> => {
         const req = {
           params: { appId: 'grafana' },
-          url: '/',
+          url: '/login?code=only-once',
           headers: { 'x-embedded-webapp-proxy-app': id },
         } as unknown as Request
         const res = mockErrorResponse()
+        const answered = new Promise((resolve) =>
+          (res.end as jest.Mock).mockImplementation(resolve),
+        )
         registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
-        return { req, res }
+        meanwhile()
+        await answered
+        // The app itself must never get it: the address may work only once.
+        expect(proxy).not.toHaveBeenCalled()
+        return res
       }
-      const { req } = check()
-      expect(proxy).toHaveBeenCalledTimes(1)
-      expect(req.headers).toEqual({})
 
-      // The same path now leads to another app.
-      plugin.start(oneApp({ appPath: 'grafana', url: 'http://localhost:9001' }), jest.fn())
-      const { res } = check()
-      expect(proxy).toHaveBeenCalledTimes(1)
-      expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
-      expect(errorBody(res)).toMatchObject({ reason: 'changed' })
+      it.each([200, 302, 404, 500])('says when the app answers (%s)', async (code) => {
+        status = code
+        expect((await check(readId())).writeHead).toHaveBeenCalledWith(204, expect.anything())
+        // Also to a page that does not know the app.
+        expect((await check('')).writeHead).toHaveBeenCalledWith(204, expect.anything())
+      })
+
+      it('says why the app cannot be reached', async () => {
+        await new Promise((resolve) => server.close(resolve))
+        expect(errorBody(await check(readId()))).toMatchObject({ reason: 'refused' })
+      })
+
+      it('is refused when the address leads to another app', async () => {
+        const id = readId()
+        plugin.start(oneApp({ appPath: 'grafana', url: 'http://localhost:9001' }), jest.fn())
+        const res = await check(id)
+        expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
+        expect(errorBody(res)).toMatchObject({ reason: 'changed' })
+      })
+
+      it('tells nothing about an app that was changed in the meantime', async () => {
+        const res = await check(readId(), () => void plugin.stop())
+        expect(errorBody(res)).toMatchObject({ reason: 'not-started' })
+      })
     })
 
     it('removes "Expect", for which the proxy library would skip its hook', () => {
