@@ -40,6 +40,7 @@ describe('isOwnNetwork', () => {
     '192.169.1.1',
     '10.example.com',
     'local.example',
+    '[2001:db8::1]',
   ])('is false for %s', (host) => expect(isOwnNetwork(host)).toBe(false))
 })
 
@@ -58,6 +59,13 @@ describe('reading a page', () => {
     expect(findIconUrl('<link href="i.svg" rel="shortcut icon">', page).href).toBe(
       'http://app/ui/i.svg',
     )
+  })
+
+  it('is not kept busy by a page made to be slow', () => {
+    const start = Date.now()
+    expect(readTitle('<title'.repeat(80_000))).toBe('')
+    expect(findIconUrl('<link '.repeat(80_000), page).pathname).toBe('/favicon.ico')
+    expect(Date.now() - start).toBeLessThan(1000)
   })
 
   it('falls back to the traditional address', () => {

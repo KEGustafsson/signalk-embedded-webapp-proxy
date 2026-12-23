@@ -1,5 +1,6 @@
 import React from 'react'
 import type { FailureReason } from '../shared/failure'
+import { isSameDevice, uncheckedUrl } from './address'
 import { entryUrl, inspect, type AppEntry } from './api'
 import { isAppPathTaken } from './appPath'
 import { Problem } from './Problem'
@@ -62,6 +63,17 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
     } finally {
       setChecking(false)
     }
+  }
+
+  const saveUnchecked = (): void => {
+    const url = uncheckedUrl(entryUrl(draft))
+    if (url === null) {
+      setProblem('invalid')
+      return
+    }
+    // Trust in a certificate that cannot be verified was given to the old device.
+    const keepsTrust = !entry.allowSelfSigned || isSameDevice(url, entryUrl(entry))
+    onSave(complete({ url, allowSelfSigned: keepsTrust && draft.allowSelfSigned === true }))
   }
 
   return (
@@ -163,7 +175,7 @@ export const EditApp: React.FC<EditAppProps> = ({ entry, others, busy, onSave })
             type="button"
             className="ewp-button"
             disabled={busy || checking}
-            onClick={() => onSave(complete())}
+            onClick={saveUnchecked}
           >
             Save anyway
           </button>

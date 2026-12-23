@@ -624,7 +624,8 @@ function readLocalPath(raw: string): string | null {
   if (!raw.startsWith('/') || !URL.canParse(raw, 'http://localhost')) return null
   const url = new URL(raw, 'http://localhost')
   if (url.origin !== 'http://localhost') return null
-  if (url.pathname.startsWith(`${PLUGIN_PATH_PREFIX}/`)) return null
+  // The server does not tell capital letters apart in its addresses.
+  if (`${url.pathname}/`.toLowerCase().startsWith(`${PLUGIN_PATH_PREFIX}/`)) return null
   return `${url.pathname}${url.search}${url.hash}`
 }
 

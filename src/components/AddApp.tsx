@@ -1,5 +1,6 @@
 import React from 'react'
 import type { FailureReason } from '../shared/failure'
+import { origin, uncheckedUrl } from './address'
 import { entryName, entryUrl, fetchSignalKApps, findApps, inspect, type AppEntry } from './api'
 import { suggestAppPath } from './appPath'
 import { AppBadge } from './icons'
@@ -9,17 +10,6 @@ interface AddAppProps {
   apps: AppEntry[]
   busy: boolean
   onAdd: (entry: AppEntry) => void
-}
-
-/** The part of an address that tells apps apart. `localhost` is this device, like 127.0.0.1. */
-function origin(url: string): string {
-  try {
-    const { hostname, port, protocol } = new URL(url)
-    const host = hostname === 'localhost' ? '127.0.0.1' : hostname
-    return `${host}:${port || (protocol === 'https:' ? '443' : '80')}`
-  } catch {
-    return url // a webapp of this Signal K server, or not an address at all
-  }
 }
 
 type Found = AppEntry[] | 'searching' | 'failed'
@@ -62,13 +52,9 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
   }
 
   const addUnchecked = (): void => {
-    const typed = address.trim().replace(/^:?(?=\d+$)/, '127.0.0.1:')
-    const url = typed.includes('://') ? typed : `http://${typed}`
-    try {
-      add({ name: new URL(url).hostname, url, rewritePaths: true })
-    } catch {
-      setProblem('invalid')
-    }
+    const url = uncheckedUrl(address)
+    if (url === null) setProblem('invalid')
+    else add({ name: new URL(url, location.href).hostname, url, rewritePaths: true })
   }
 
   const list = (found: Found, nothing: string): React.ReactNode => {

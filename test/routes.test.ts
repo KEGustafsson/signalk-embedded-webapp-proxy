@@ -159,13 +159,15 @@ describe('routes', () => {
       expect((await fetch(`${base}${PLUGIN}/apps/0/icon`)).status).toBe(404)
     })
 
-    it.each(['//evil.example/', '/\\evil.example/', `${PLUGIN}/proxy/0/`])(
-      'cannot be "%s"',
-      async (url) => {
-        start({ name: 'X', url })
-        await expect(readApps()).resolves.toEqual([])
-        expect(logged).toHaveBeenCalledWith(expect.stringContaining('Invalid path at index 0'))
-      },
-    )
+    it.each([
+      '//evil.example/',
+      '/\\evil.example/',
+      `${PLUGIN}/proxy/0/`,
+      `${PLUGIN.toUpperCase()}/proxy/0/`,
+    ])('cannot be "%s"', async (url) => {
+      start({ name: 'X', url })
+      await expect(readApps()).resolves.toEqual([])
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('Invalid path at index 0'))
+    })
   })
 })
