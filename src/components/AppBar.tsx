@@ -12,7 +12,8 @@ interface AppBarProps {
   onOpen: (key: string) => void
   onReload: () => void
   onToggleFullScreen: () => void
-  onToggleOpensFirst: () => void
+  /** Not given for an app that cannot be recognised later. */
+  onToggleOpensFirst?: () => void
 }
 
 /** Always on screen, except in full screen mode: switches between apps. */
@@ -133,16 +134,18 @@ const AppMenu: React.FC<AppBarProps> = ({ current, opensFirst, onReload, onToggl
           >
             Open in a new browser tab
           </a>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={opensFirst}
-            className="ewp-item"
-            onClick={choose(onToggleOpensFirst)}
-          >
-            Show this app first
-            {opensFirst && <Icon name="check" />}
-          </button>
+          {onToggleOpensFirst && (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={opensFirst}
+              className="ewp-item"
+              onClick={choose(onToggleOpensFirst)}
+            >
+              Show this app first
+              {opensFirst && <Icon name="check" />}
+            </button>
+          )}
           <a role="menuitem" className="ewp-item" href={SETTINGS_HREF}>
             Add or change apps
           </a>
