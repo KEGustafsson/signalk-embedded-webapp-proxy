@@ -1284,11 +1284,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           plugin.start({ apps }, jest.fn())
         })
 
-        const cookieFor = (host: string, id = ids[0]!): string => {
-          const res = open(id, 'grafana', { host })
-          const headers = (res.writeHead as jest.Mock).mock.calls[0]![1] as Record<string, string>
+        const cookiesFor = (host: string, id = ids[0]!, place = 'grafana'): string[] => {
+          const res = open(id, place, { host })
+          const headers = (res.writeHead as jest.Mock).mock.calls[0]![1] as Record<string, string[]>
           return headers['Set-Cookie']!
         }
+        const cookieFor = (host: string): string => cookiesFor(host).at(-1)!
 
         it('with a cookie that the app does not get', () => {
           const [pair, ...attributes] = cookieFor('boat:3000').split('; ')
@@ -1384,6 +1385,27 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             const bound = cookies.map((line) => line.split(';')[0]).join('; ')
             expect(isRefused(ask('0', bound))).toBe(false)
             expect(isRefused(ask('grafana', bound))).toBe(false)
+          })
+
+          it('by its name and its number, when it is opened again', () => {
+            // It had no name when it was opened, and other settings.
+            plugin.start({ apps: [{ ...apps[0], appPath: '', timeout: 5000 }] }, jest.fn())
+            const res = { json: jest.fn() } as unknown as Response
+            registeredGetHandlers.get('/apps')!({} as Request, res)
+            const [{ id }] = (res.json as jest.Mock).mock.calls[0][0] as [{ id: string }]
+            const before = cookiesFor('boat:3000', id, '0')
+            expect(before).toHaveLength(1)
+            const jar = new Map<string, string>()
+            const keep = (lines: string[]): string => {
+              for (const line of lines)
+                jar.set(...(line.split(';')[0]!.split('=') as [string, string]))
+              return [...jar].map((pair) => pair.join('=')).join('; ')
+            }
+            keep(before)
+            plugin.start({ apps }, jest.fn())
+            const cookie = keep(cookiesFor('boat:3000'))
+            expect(isRefused(ask('grafana', cookie))).toBe(false)
+            expect(isRefused(ask('0', cookie))).toBe(false)
           })
 
           it('also when it had no name before', () => {

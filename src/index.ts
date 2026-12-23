@@ -1914,7 +1914,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         const { localPath, startPage } = appConfig
         res.writeHead(302, {
           Location: localPath || `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/${startPage}`,
-          ...(localPath ? {} : { 'Set-Cookie': bindingCookie(req, at, appIdentity(appConfig)) }),
+          ...(localPath
+            ? {}
+            : {
+                'Set-Cookie': placesOf(String(index), appConfig).map((place) =>
+                  bindingCookie(req, place, appIdentity(appConfig)),
+                ),
+              }),
           'Cache-Control': 'no-store',
         })
         res.end()

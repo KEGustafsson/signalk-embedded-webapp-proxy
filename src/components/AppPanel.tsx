@@ -76,7 +76,9 @@ const AppPanel: React.FC = () => {
     // Unless another tab has chosen something else.
     if (readFirstApp() === firstApp) saveFirstApp(next)
     setFirstApp(next)
-  }, [apps, firstApp])
+    // Only with a new list. A tab in the background can have an old one. If it
+    // answered to a change of another tab, the two would never stop.
+  }, [apps])
 
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
 
