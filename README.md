@@ -100,11 +100,11 @@ While an app is open, a bar above it lets you:
 
 - **Switch to another app.** The three apps you used last keep running, so switching back to them is instant and nothing you typed is lost.
 - **Go back to the list** with **Apps**, or with the browser's Back button.
-- **Show two apps side by side**, for example a camera next to the chart. Drag the divider to give one of them more room. Tapping another app replaces the first one. On an upright screen the apps are above each other; phones show one app at a time.
+- **Show two apps side by side**, for example a camera next to the chart. Drag the divider to give one of them more room. Tapping another app replaces the first one. On an upright screen the apps are above each other. A phone held upright shows one app at a time.
 - **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
 - **Do more** from the **⋮** menu: reload the app, open it in a browser tab of its own, or show it first whenever you open the panel in this browser.
 
-**Night colours** follow Signal K: they turn on when `environment.mode` is `night`. You can also switch them yourself, in the list of apps or in the **⋮** menu. They apply to the panel, not to the apps in it.
+**Night colours** follow Signal K: they turn on when `environment.mode` is `night`. You can also switch them yourself, in the list of apps or in the **⋮** menu. Your choice lasts until Signal K comes to the same, for example until it is dark, and then they follow it again. They apply to the panel, not to the apps in it.
 
 If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return, it shows that app again.
 

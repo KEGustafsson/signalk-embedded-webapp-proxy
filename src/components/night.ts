@@ -1,44 +1,64 @@
 import React from 'react'
-import { readNight, saveNight } from './preferences'
+import { readLastMode, readNight, saveLastMode, saveNight } from './preferences'
 
 const MODE_URL = '/signalk/v1/api/vessels/self/environment/mode/value'
 const MODE_INTERVAL_MS = 60_000
 
-/** Whether Signal K says it is night. False if it does not know. */
-function useSignalKNight(): boolean {
-  const [night, setNight] = React.useState(false)
+/**
+ * Whether Signal K says it is night. Until it has answered, and whenever it does
+ * not, the last answer counts: a bright screen at night is worse than a dark one
+ * by day.
+ */
+function useSignalKNight(): { night: boolean; isKnown: boolean } {
+  const [night, setNight] = React.useState(readLastMode)
+  const [isKnown, setIsKnown] = React.useState(false)
   React.useEffect(() => {
     const controller = new AbortController()
-    const update = (): void => {
-      if (document.hidden) return
-      fetch(MODE_URL, { signal: controller.signal })
-        .then((response) => (response.ok ? response.json() : null))
-        .then(
-          (mode: unknown) => setNight(mode === 'night'),
-          () => undefined, // Keep the colours when the connection is lost.
-        )
+    const learn = (isNight: boolean): void => {
+      saveLastMode(isNight)
+      setNight(isNight)
+      setIsKnown(true)
     }
-    update()
-    const timer = setInterval(update, MODE_INTERVAL_MS)
-    document.addEventListener('visibilitychange', update)
+    const update = async (): Promise<void> => {
+      if (document.hidden) return
+      try {
+        const response = await fetch(MODE_URL, { signal: controller.signal })
+        // Not found: this boat does not have a mode.
+        if (!response.ok && response.status !== 404) return
+        const mode: unknown = response.ok ? await response.json() : null
+        if (!controller.signal.aborted) learn(mode === 'night')
+      } catch {
+        // No connection.
+      }
+    }
+    void update()
+    const onVisible = (): void => void update()
+    const timer = setInterval(onVisible, MODE_INTERVAL_MS)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       controller.abort()
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', update)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
-  return night
+  return { night, isKnown }
 }
 
-/** Dark colours at night. The user's own choice wins until it matches Signal K again. */
+/** Dark colours at night. The user's own choice wins until Signal K comes to the same. */
 export function useNight(): { night: boolean; toggleNight: () => void } {
   const automatic = useSignalKNight()
   const [chosen, setChosen] = React.useState(readNight)
-  const night = chosen ?? automatic
-  const toggleNight = (): void => {
-    const next = !night === automatic ? null : !night
+
+  const choose = React.useCallback((next: boolean | null) => {
     setChosen(next)
     saveNight(next)
-  }
-  return { night, toggleNight }
+  }, [])
+
+  React.useEffect(() => {
+    // From here on, the colours follow Signal K again.
+    if (automatic.isKnown && chosen === automatic.night) choose(null)
+  }, [automatic.isKnown, automatic.night, chosen, choose])
+
+  const night = chosen ?? automatic.night
+  return { night, toggleNight: () => choose(!night) }
 }

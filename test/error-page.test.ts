@@ -116,6 +116,7 @@ describe('the script of the error page', () => {
   let checks: boolean
   let clock: number
   let night: boolean
+  let repaint: Listener
   /** What the page around the error page looks like. Missing when it is opened on its own. */
   let panel: { isNight: boolean } | undefined
   /** Classes the script has set on the page. */
@@ -190,6 +191,10 @@ describe('the script of the error page', () => {
       })
     }
     const setInterval = (check: Listener, ms: number): number => {
+      if (ms === 1000) {
+        repaint = check
+        return 2
+      }
       checks = true
       tick = async () => {
         clock += ms
@@ -210,7 +215,7 @@ describe('the script of the error page', () => {
       Date: { now: () => clock },
       fetch: fetchPage,
       setInterval,
-      clearInterval: () => (checks = false),
+      clearInterval: (timer: number) => timer === 1 && (checks = false),
       setTimeout,
       clearTimeout,
       AbortController,
@@ -221,6 +226,10 @@ describe('the script of the error page', () => {
     panel = { isNight: false }
     open('refused', 'id-1')
     expect(night).toBe(false)
+    // The panel changes its colours while the page is open.
+    panel.isNight = true
+    repaint()
+    expect(night).toBe(true)
     panel = { isNight: true }
     open('refused', 'id-1')
     expect(night).toBe(true)

@@ -28,7 +28,9 @@ const APPS: AppInfo[] = [
 ]
 
 let status: AppStatus[]
-let mode: string | null
+/** The answer of Signal K about the time of day: a mode, an HTTP error, or null for not found. */
+let mode: string | number | null
+const MODE_URL = '/signalk/v1/api/vessels/self/environment/mode/value'
 let appsAnswer: () => Promise<unknown>
 
 const json = (body: unknown): Promise<unknown> =>
@@ -84,8 +86,9 @@ beforeEach(() => {
   window.localStorage.clear()
   global.fetch = jest.fn((url: string) => {
     if (url === `${PLUGIN}/apps`) return appsAnswer()
-    if (!url.endsWith('/environment/mode/value')) return json(status)
-    return mode ? json(mode) : Promise.resolve({ ok: false, status: 404 })
+    if (url !== MODE_URL) return json(status)
+    if (typeof mode === 'string') return json(mode)
+    return Promise.resolve({ ok: false, status: mode ?? 404 })
   }) as unknown as typeof fetch
 })
 
@@ -133,9 +136,11 @@ describe('before there is anything to show', () => {
   it('stops the request when the panel is closed', () => {
     appsAnswer = () => new Promise(() => undefined)
     const { unmount } = render(<AppPanel />)
-    const { signal } = (global.fetch as jest.Mock).mock.calls[0][1] as { signal: AbortSignal }
+    const calls = (global.fetch as jest.Mock).mock.calls as [string, { signal: AbortSignal }][]
+    const asked = calls.map(([url]) => url)
+    expect(asked).toEqual(expect.arrayContaining([`${PLUGIN}/apps`, MODE_URL]))
     unmount()
-    expect(signal.aborted).toBe(true)
+    expect(calls.map(([, { signal }]) => signal.aborted)).toEqual(asked.map(() => true))
   })
 })
 
@@ -1000,12 +1005,18 @@ describe('with room for two apps', () => {
     expect(screen.queryByTitle('Portainer')).not.toBeInTheDocument()
     expect(screen.getByTitle('Grafana')).toBeVisible()
     expect(window.location.href).toBe(`http://localhost${addressOf('grafana')}`)
+    expect(screen.getByText(/Portainer was closed because it was/)).toHaveAttribute(
+      'role',
+      'status',
+    )
+    switchTo('Node-RED')
+    expect(screen.queryByText(/was closed because/)).not.toBeInTheDocument()
   })
 
   it('divides the room with the arrow keys or by dragging, and remembers it', () => {
     showBeside('Portainer')
     const divider = screen.getByRole('separator')
-    expect(frame('Grafana')).toHaveStyle({ right: '50%' })
+    expect(frame('Grafana')).toHaveStyle({ right: 'calc(50% + 8px)' })
     fireEvent.keyDown(divider, { key: 'ArrowRight' })
     fireEvent.keyDown(divider, { key: 'Tab' })
     expect(divider).toHaveAttribute('aria-valuenow', '55')
@@ -1035,13 +1046,56 @@ describe('with room for two apps', () => {
     showBeside('Portainer')
     queries['(orientation: portrait)'] = true
     act(() => listeners.forEach((listener) => listener()))
-    expect(frame('Grafana')).toHaveStyle({ bottom: '50%' })
+    expect(frame('Grafana')).toHaveStyle({ bottom: 'calc(50% + 8px)' })
     expect(screen.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal')
 
     queries['(min-width: 700px)'] = false
     act(() => listeners.forEach((listener) => listener()))
     expect(screen.getByTitle('Portainer')).not.toBeVisible()
     expect(screen.queryByRole('button', { name: 'Side by side' })).not.toBeInTheDocument()
+  })
+
+  const turn = (hasRoom: boolean): void => {
+    queries['(min-width: 700px)'] = hasRoom
+    act(() => listeners.forEach((listener) => listener()))
+  }
+
+  it('does not leave the apps dead when the divider goes while it is held', () => {
+    showBeside('Portainer')
+    const isDragging = (): boolean => document.querySelector('.ewp-dragging') !== null
+    const press = (button: number): void =>
+      void fireEvent(
+        screen.getByRole('separator'),
+        new MouseEvent('pointerdown', { bubbles: true, button }),
+      )
+    press(2) // opens the menu of the browser
+    expect(isDragging()).toBe(false)
+    press(0)
+    expect(isDragging()).toBe(true)
+    turn(false)
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+    expect(isDragging()).toBe(false)
+  })
+
+  it('closes the list to choose from when there is no room for a second app any more', () => {
+    toggle()
+    expect(screen.getByRole('button', { name: 'Side by side' })).toBePressed()
+    turn(false)
+    expect(screen.queryByRole('heading', { name: /Show beside/ })).not.toBeInTheDocument()
+    expect(frame('Grafana')).not.toHaveStyle({ right: 'calc(50% + 8px)' })
+    turn(true)
+    expect(screen.queryByRole('heading', { name: /Show beside/ })).not.toBeInTheDocument()
+  })
+
+  it('takes the keyboard focus along', () => {
+    const button = screen.getByRole('button', { name: 'Side by side' })
+    button.focus()
+    fireEvent.click(button)
+    expect(screen.getByRole('heading', { name: 'Show beside Grafana' })).toHaveFocus()
+    const portainer = screen.getByRole('button', { name: 'Portainer' })
+    portainer.focus()
+    fireEvent.click(portainer)
+    expect(within(tabs()).getByRole('link', { name: 'Grafana' })).toHaveFocus()
   })
 })
 
@@ -1050,16 +1104,56 @@ describe('night colours', () => {
   const press = (): void =>
     void fireEvent.click(screen.getByRole('button', { name: 'Night colours' }))
 
+  const stored = (name: string): string | null =>
+    window.localStorage.getItem(`signalk-embedded-webapp-proxy.${name}`)
+  const hear = async (now: typeof mode): Promise<void> => {
+    mode = now
+    fireEvent(document, new Event('visibilitychange'))
+    await settle()
+  }
+
   it('follow Signal K, unless the user chooses otherwise', async () => {
     mode = 'night'
     await renderPanel()
-    await waitFor(() => expect(isNight()).toBe(true))
+    expect(isNight()).toBe(true)
     press()
     expect(isNight()).toBe(false)
-    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.night')).toBe('off')
+    expect(stored('night')).toBe('off')
     press()
     expect(isNight()).toBe(true)
-    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.night')).toBeNull()
+    expect(stored('night')).toBeNull()
+  })
+
+  it.each([
+    ['off at night', 'night', false, 'day'],
+    ['on before it is dark', 'day', true, 'night'],
+  ])('follow Signal K again after they were turned %s', async (_, now, chosen, later) => {
+    mode = now
+    await renderPanel()
+    press()
+    expect(isNight()).toBe(chosen)
+    await hear(later)
+    expect(isNight()).toBe(chosen)
+    expect(stored('night')).toBeNull()
+    await hear(now)
+    expect(isNight()).toBe(!chosen)
+  })
+
+  it('stay when Signal K does not answer, and are there from the start', async () => {
+    mode = 'night'
+    await renderPanel()
+    for (const problem of [401, 502]) {
+      await hear(problem)
+      expect(isNight()).toBe(true)
+    }
+    cleanup()
+
+    // The first picture must not be bright only because the answer takes a moment.
+    render(<AppPanel />)
+    expect(isNight()).toBe(true)
+    await settle()
+    await hear(null) // Signal K does not know the time of day any more
+    expect(isNight()).toBe(false)
   })
 
   it('can be turned on when Signal K does not know the time of day', async () => {

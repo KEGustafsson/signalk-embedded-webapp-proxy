@@ -47,7 +47,10 @@ const AppPanel: React.FC = () => {
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
   const [closed, setClosed] = React.useState<string | null>(null)
+  /** Name of the second app that was closed because its settings were changed. */
+  const [closedBeside, setClosedBeside] = React.useState<string | null>(null)
   const [choosing, setChoosing] = React.useState(false)
+  const chooser = React.useRef<HTMLHeadingElement>(null)
   const [share, setShare] = React.useState(readShare)
   const [dragging, setDragging] = React.useState(false)
   const { app: currentKey, beside: besideKey, meant, open, replace } = useNavigation()
@@ -83,7 +86,10 @@ const AppPanel: React.FC = () => {
     if (gone) {
       setClosed(gone.name)
       replace(null)
-    } else if (second.gone) replace(currentKey)
+    } else if (second.gone) {
+      setClosedBeside(second.gone.name)
+      replace(currentKey)
+    }
   }, [gone, second.gone, currentKey, replace])
 
   React.useEffect(() => {
@@ -97,6 +103,9 @@ const AppPanel: React.FC = () => {
   const shown = current && appRef(current)
   const shownBeside = beside && appRef(beside)
   const besideNow = beside && appKey(beside)
+  const canSplit = hasRoomForTwo && apps.length > 1
+  /** The list of apps to show beside the open one is on screen. */
+  const isChoosing = choosing && canSplit && current !== undefined && beside === null
   const settingUp = currentKey === SETUP
   const barVisible = !!current && (!fullScreen.active || barShown)
   const status = useStatus(apps, apps.length > 0 && !current && !settingUp)
@@ -111,6 +120,21 @@ const AppPanel: React.FC = () => {
     setBarShown(false)
     setClosed(null)
   }, [shown, shownBeside])
+
+  React.useEffect(() => setClosedBeside(null), [shown])
+
+  React.useEffect(() => {
+    if (shownBeside) setClosedBeside(null)
+  }, [shownBeside])
+
+  React.useEffect(() => {
+    // Turned back later, the device should not surprise with the list.
+    if (choosing && !canSplit) setChoosing(false)
+  }, [choosing, canSplit])
+
+  React.useEffect(() => {
+    if (isChoosing) chooser.current?.focus({ preventScroll: true })
+  }, [isChoosing])
 
   React.useEffect(() => setBarShown(false), [fullScreen.active])
 
@@ -152,12 +176,13 @@ const AppPanel: React.FC = () => {
     saveFirstApp(next)
   }
 
-  const isSplit = current !== undefined && (beside !== null || choosing)
+  const isSplit = current !== undefined && (beside !== null || isChoosing)
 
   /** The part of the stage for the first or the second of two apps. */
   const area = (first: boolean): React.CSSProperties => {
     if (!isSplit) return {}
-    const edge = `${String(first ? 100 - share : share)}%`
+    // The room between the apps belongs to the divider.
+    const edge = `calc(${String(first ? 100 - share : share)}% + 8px)`
     if (stacked) return first ? { bottom: edge } : { top: edge }
     return first ? { right: edge } : { left: edge }
   }
@@ -197,7 +222,7 @@ const AppPanel: React.FC = () => {
   React.useEffect(() => {
     if (!hadFocus.current || (document.activeElement ?? document.body) !== document.body) return
     root.current?.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true })
-  }, [shown, state, barVisible, settingUp])
+  }, [shown, shownBeside, state, barVisible, settingUp])
 
   let content: React.ReactNode = null
   if (state === 'loading') {
@@ -282,8 +307,9 @@ const AppPanel: React.FC = () => {
           apps={apps}
           current={current}
           beside={beside}
+          isSplit={isSplit}
           onToggleBeside={
-            hasRoomForTwo && apps.length > 1
+            canSplit
               ? () => {
                   if (beside) open(appKey(current))
                   else setChoosing(!choosing)
@@ -323,6 +349,7 @@ const AppPanel: React.FC = () => {
           </a>
         </p>
       )}
+      {current && closedBeside !== null && <ClosedMessage name={closedBeside} />}
       {content}
       {/* Stays mounted behind the list of apps, so running apps keep their state. */}
       <div className={dragging ? 'ewp-stage ewp-dragging' : 'ewp-stage'} hidden={!current}>
@@ -346,9 +373,11 @@ const AppPanel: React.FC = () => {
               />
             )
           })}
-        {current && choosing && !beside && (
+        {isChoosing && (
           <div className="ewp-frame ewp-choose" style={area(false)}>
-            <h2>Show beside {current.name}</h2>
+            <h2 ref={chooser} tabIndex={-1}>
+              Show beside {current.name}
+            </h2>
             <ul className="ewp-rows">
               {apps
                 .filter((app) => app !== current)

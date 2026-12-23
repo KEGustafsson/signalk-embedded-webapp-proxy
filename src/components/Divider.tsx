@@ -19,6 +19,10 @@ export const Divider: React.FC<DividerProps> = ({ share, stacked, onChange, onDr
     onDragging(active)
   }
 
+  // It can also go while it is held, for example when the device is turned. The
+  // apps would then never react to touch again.
+  React.useEffect(() => () => onDragging(false), [onDragging])
+
   return (
     <div
       className="ewp-divider"
@@ -31,6 +35,7 @@ export const Divider: React.FC<DividerProps> = ({ share, stacked, onChange, onDr
       aria-valuemin={MIN_SHARE}
       aria-valuemax={MAX_SHARE}
       onPointerDown={(event) => {
+        if (event.button !== 0) return
         event.currentTarget.setPointerCapture?.(event.pointerId)
         drag(true)
       }}
@@ -44,6 +49,7 @@ export const Divider: React.FC<DividerProps> = ({ share, stacked, onChange, onDr
       }}
       onPointerUp={() => drag(false)}
       onPointerCancel={() => drag(false)}
+      onLostPointerCapture={() => drag(false)}
       onKeyDown={(event) => {
         const step = { ArrowLeft: -5, ArrowUp: -5, ArrowRight: 5, ArrowDown: 5 }[event.key]
         if (step === undefined) return

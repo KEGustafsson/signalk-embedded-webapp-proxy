@@ -9,6 +9,8 @@ interface AppBarProps {
   /** The second app on screen, or null. */
   beside: AppInfo | null
   /** Set when the screen has room for two apps. */
+  /** Another app, or the list to choose it from, is next to the current one. */
+  isSplit: boolean
   onToggleBeside: (() => void) | undefined
   night: boolean
   onToggleNight: () => void
@@ -61,7 +63,7 @@ export const AppBar: React.FC<AppBarProps> = (props) => {
           type="button"
           className="ewp-button"
           onClick={onToggleBeside}
-          aria-pressed={beside !== null}
+          aria-pressed={props.isSplit}
           aria-label="Side by side"
           title={beside ? 'Show one app' : 'Show two apps side by side'}
         >

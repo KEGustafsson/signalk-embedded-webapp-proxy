@@ -19,6 +19,10 @@ function write(name: string, value: string | null): void {
   }
 }
 
+/** Whether it was night when Signal K last said so. */
+export const readLastMode = (): boolean => read('mode') === 'night'
+export const saveLastMode = (isNight: boolean): void => write('mode', isNight ? 'night' : null)
+
 /** Identity (see appIdentity) of the app to show when the panel opens, instead of the list of apps. */
 export const readFirstApp = (): string | null => read('firstApp')
 export const saveFirstApp = (key: string | null): void => write('firstApp', key)

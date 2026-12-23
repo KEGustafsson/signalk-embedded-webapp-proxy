@@ -173,10 +173,12 @@ var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
 function say(text){if(state.textContent!==text)state.textContent=text}
 // Same colours as the panel around it, or as the device when opened on its own.
+// They can change while the page is open.
 function night(){
 try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catch(e){}
 return matchMedia('(prefers-color-scheme:dark)').matches}
-body.classList.toggle('night',night());
+function paint(){body.classList.toggle('night',night())}
+paint();setInterval(paint,1000);
 function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
 return fetch(location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
