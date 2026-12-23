@@ -1550,7 +1550,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             expect(wayFor(page)).toBe(ids[0])
             expect(wayFor({ ...page, 'x-ewp-via': OUTER })).toBe(`${OUTER}.${ids[0]}`)
             expect(wayFor({ ...page, 'x-ewp-via': '"><script>' })).toBe(ids[0])
-            expect(wayFor({}, `${PATH}grafana${INNER}/__ewp-check__?at=cccccccccccc`)).toBe(ids[0])
+            expect(
+              wayFor({}, `${PATH}grafana${INNER}/__ewp-check__?at=cccccccccccc&via=${ids[0]!}`),
+            ).toBe(ids[0])
             // It is of no use for anything else.
             expect(wayFor({ accept: '*/*' })).toBeUndefined()
           })
@@ -1567,15 +1569,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             check(`${mine}.${THIRD}`) // of a server behind it
             check(`${OUTER}.${mine}`, { 'x-ewp-via': OUTER })
             check(`${deep}.${mine}`, { 'x-ewp-via': deep })
-            // The browser has opened another app here since, and that is gone again.
-            check(mine, {}, cookieFor('boat:3000').replace(/=.*/, '=other'))
             // These are not checks.
             request(`/login?${AT}`)
             request('/__ewp-check__')
             request('/__ewp-check__?at=home')
+            request(`/__ewp-check__?${AT}`)
             expect(proxies[0]).toHaveBeenCalledTimes(8)
             for (const res of [
-              check(''),
               check(THIRD),
               check(`${OUTER}.${mine}`),
               check(mine, { 'x-ewp-via': OUTER }),
@@ -1584,12 +1584,16 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
               expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
               expect(errorBody(res)).toEqual({ error: expect.any(String), reason: 'changed' })
             }
+            // The browser has opened another app here since. That is gone, but not its cookies.
+            const since = `${cookieFor('boat:3000').replace(/=.*/, '=other')}; session=secret`
+            expect(errorBody(check(mine, {}, since))).toMatchObject({ reason: 'other-opened' })
+            expect(errorBody(check(THIRD, {}, since))).toMatchObject({ reason: 'changed' })
             expect(proxies[0]).toHaveBeenCalledTimes(8)
           })
 
           it.each([
-            [`${INNER}/__ewp-check__?at=cccccccccccc`, false],
-            [`${INNER}/__ewp-check__?at=cccccccccccc&again`, true],
+            [`${INNER}/__ewp-check__?at=cccccccccccc&via=${THIRD}`, false],
+            [`${INNER}/__ewp-check__?at=cccccccccccc&via=${THIRD}&again`, true],
             ['/login?next=/__ewp-check__', true],
           ])('and only the user makes the browser ask for a password (%s)', (url, isPassedOn) => {
             const headers = { 'www-authenticate': 'Basic', 'set-cookie': ['login=renewed'] }
