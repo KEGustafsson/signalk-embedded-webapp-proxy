@@ -2012,6 +2012,21 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       mockCreateProxyMiddleware.mockReturnValue(jest.fn() as unknown as MockProxyMiddleware)
     })
 
+    it.each([true, false])(
+      'does not let an app send the error mark of this plugin (rewritePaths: %s)',
+      (rewritePaths) => {
+        plugin.start(oneApp({ rewritePaths }), jest.fn())
+        const headers: Record<string, string> = {
+          'content-type': 'application/json',
+          'x-embedded-webapp-proxy-error': 'changed',
+        }
+        const proxyRes = { headers, statusCode: 200, on: jest.fn(), pipe: jest.fn() }
+        const res = { writeHead: jest.fn(), on: jest.fn() }
+        extractProxyResHandler()(proxyRes as unknown as IncomingMessage, {} as IncomingMessage, res)
+        expect(res.writeHead).toHaveBeenCalledWith(200, { 'content-type': 'application/json' })
+      },
+    )
+
     it('rewrites absolute src attributes in HTML when rewritePaths is enabled', async () => {
       plugin.start(oneApp({ rewritePaths: true }), jest.fn())
       const handler = extractProxyResHandler()

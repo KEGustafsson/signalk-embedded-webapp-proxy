@@ -365,6 +365,12 @@ describe('what is shown first', () => {
     expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/proxy/0/`)
   })
 
+  it('shows the list when the choice fits two entries', async () => {
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
+    await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Node-RED again' }])
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+  })
+
   it('works when the browser blocks storage', async () => {
     jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked')

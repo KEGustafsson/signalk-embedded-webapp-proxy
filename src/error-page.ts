@@ -142,7 +142,8 @@ button{background:#7fb2ff;color:#0b1a2b}#state{color:#9fb0c0}}
 // reasonable app needs, and the next one follows.
 //
 // The page stays with its app. While the plugin restarts it waits, and when its
-// address leads to another app or none, it stops.
+// address leads to another app or none, it stops. An address without an app is
+// not checked at all: whatever is set up there later is for the user to open.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
@@ -161,7 +162,7 @@ else if(now!==code)location.reload();
 }).catch(function(){}).then(function(){clearTimeout(limit);running=false});
 }
 button.addEventListener('click',function(){state.textContent='Opening\\u2026';location.reload()});
-timer=setInterval(check,code==='unusable-page'?30000:5000);
+if(code!=='unknown-app')timer=setInterval(check,code==='unusable-page'?30000:5000);
 })();
 `
 

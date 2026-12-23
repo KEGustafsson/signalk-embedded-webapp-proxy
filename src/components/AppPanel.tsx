@@ -41,9 +41,10 @@ const AppPanel: React.FC = () => {
 
   React.useEffect(() => {
     if (state !== 'ready' || readApp() !== null) return
-    const first =
-      apps.length === 1 ? apps[0] : apps.find((app) => appIdentity(app) === readFirstApp())
-    if (first) replace(appKey(first))
+    const chosen =
+      apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === readFirstApp())
+    // Two entries that lead to the same place cannot be told apart.
+    if (chosen.length === 1) replace(appKey(chosen[0]!))
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
 
