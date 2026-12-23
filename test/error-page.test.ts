@@ -40,6 +40,8 @@ describe('sendError', () => {
     const { status, headers, body } = answerTo(request(PAGE))
     expect(status).toBe(502)
     expect(headers['Content-Type']).toContain('text/html')
+    // So that a server in between recognises it.
+    expect(headers['x-ewp-page']).toBe('1')
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
     expect(body).toMatch(/data-code="refused" data-app="id-1"/)
