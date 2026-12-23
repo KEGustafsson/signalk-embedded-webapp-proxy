@@ -109,6 +109,11 @@ export interface ErrorAnswer {
   /** The app that could not be shown, if there is one. */
   appId?: string
   /**
+   * For the page of another server: the app that is at its address here now. The
+   * page asks the user again before it opens that one.
+   */
+  next?: string
+  /**
    * Whether the page may be opened again without asking the user. Not if its
    * address may work only once and the app may have got it already, nor if it
    * could lead to another app by then.
@@ -272,11 +277,13 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // expired, from a web server in front of it, or from another app that is at the
 // address now. A redirect often leads to a login page, which only the browser
 // itself can open. The user can open whatever answers: most apps have no page at
-// the address of the check, but that says nothing about their other pages.
+// the address of the check, but that says nothing about their other pages. If a
+// server in between does not know what the page belongs to (next), the page first
+// says which app would be opened.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),proof=body.getAttribute('data-proof'),running=false,over=false,opening=false,timer,late;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),proof=body.getAttribute('data-proof'),running=false,over=false,opening=false,asked,timer,late;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
@@ -299,9 +306,10 @@ if(ours&&(now==='changed'||app&&now==='unknown-app')){over=true;clearInterval(ti
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(ours&&app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
+else if(clicked&&answer.next&&answer.next!==asked){asked=answer.next;say('\\u201c'+asked+'\\u201d is at this address now. Select the button again to open it.')}
 else if(clicked){if(now||r.status<500)go();else throw 0}
 else if(r.type==='opaqueredirect')say('You may have to log in again. Select \\u201cTry again\\u201d to go on.');
-else if(!ours){if(r.status<500)say('Select \\u201cTry again\\u201d to see whether the app is back.');else throw 0}
+else if(!ours){if(asked&&answer.next===asked)return;if(r.status<500)say('Select \\u201cTry again\\u201d to see whether the app is back.');else throw 0}
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
 else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();
@@ -368,7 +376,8 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
     res.writeHead(answer.status, { ...headers, 'Content-Type': 'application/json' })
     const place = locate(req)
     const proof = place?.rest === `/${CHECK_PATH}` ? { proof: place.proof } : {}
-    res.end(JSON.stringify({ error: answer.error, reason: answer.code, ...proof }))
+    const next = answer.next === undefined ? {} : { next: answer.next }
+    res.end(JSON.stringify({ error: answer.error, reason: answer.code, ...proof, ...next }))
     return
   }
   const nonce = randomBytes(16).toString('base64')
