@@ -79,6 +79,7 @@ describe('sendError', () => {
         return new URL(value, `http://other/pi${path}${rest}`).href
       }
       expect(seen('start')).toBe(`http://other/pi${path}/`)
+      expect(page('POST', path + rest).includes(' data-root')).toBe(rest === '/')
       expect(seen('check').replace(/at=[0-9a-f]{12}/, 'at=key')).toBe(
         `http://other/pi${path}/__ewp-check__?at=key&#38;app=id-1`,
       )
@@ -122,7 +123,7 @@ describe('the script of the error page', () => {
   let requests: string[]
   let reload: jest.Mock
   let state: { textContent: string }
-  let page: { href: string; reload: jest.Mock }
+  let page: { href: string; pathname: string; reload: jest.Mock }
   let checks: boolean
   let clock: number
   let lastTimer = 0
@@ -160,6 +161,7 @@ describe('the script of the error page', () => {
     opensItself = true,
     start: string | null = null,
     address: string | null = './__ewp-check__?at=key',
+    path: string | null = null,
   ): void {
     const { body } = answerTo(request(PAGE))
     const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
@@ -172,7 +174,7 @@ describe('the script of the error page', () => {
     clock = 0
     timers = new Map()
     marks = []
-    page = { href: '/proxy/grafana/', reload }
+    page = { href: '/proxy/grafana/', pathname: path ?? '', reload }
     const button = { addEventListener: (_: string, listener: Listener) => (click = listener) }
     const document = {
       hidden: false,
@@ -184,7 +186,7 @@ describe('the script of the error page', () => {
             ['data-check', address],
             ['data-start', start],
           ]).get(name) ?? null,
-        hasAttribute: () => opensItself,
+        hasAttribute: (name: string) => (name === 'data-root' ? path !== null : opensItself),
         classList: { add: (name: string) => void marks.push(name) },
       },
       getElementById: (id: string) => (id === 'retry' ? button : state),
@@ -297,6 +299,20 @@ describe('the script of the error page', () => {
     await settle()
     expect(requests).toEqual([])
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['/plugins/x/proxy/pi', '/plugins/x/proxy/pi/'],
+    ['/plugins/x/proxy/pi/', '/plugins/x/proxy/pi/'],
+    ['/charts', '/charts/'],
+  ])('finds the app when a server in between has added a slash to %s', async (path, app) => {
+    open('refused', 'id-1', 'navigate', false, './', './__ewp-check__?at=key', path)
+    answers = [null]
+    click()
+    await settle()
+    const seen = (url: string): string => new URL(url, `http://boat${path}`).pathname
+    expect(seen(requests[0]!)).toBe(`${app}__ewp-check__`)
+    expect(seen(page.href)).toBe(app)
   })
 
   it('takes only the plugin at its word', async () => {

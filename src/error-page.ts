@@ -208,6 +208,9 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // its start page would otherwise have to begin again after each check. If it is
 // a download, the page stays.
 //
+// A server in between can add the slash at the end of the address (data-root).
+// The addresses in the page are then right for that server, not for the browser.
+//
 // Each check has another address (time). An app can have a service worker, which
 // would give the same answer again.
 //
@@ -227,6 +230,8 @@ var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),addres
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
+if(body.hasAttribute('data-root')&&!/\\/$/.test(location.pathname)){
+var here='./'+location.pathname.replace(/^.*\\//,'')+'/';address=here+address;if(start)start=here+start}
 function say(text){if(state.textContent!==text)state.textContent=text}
 function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
 function read(r,clicked){
@@ -289,7 +294,9 @@ function renderPage(
   const address =
     place &&
     `${place.start}${CHECK_PATH}?at=${place.key}&app=${encodeURIComponent(answer.appId ?? '')}`
-  const check = address ? ` data-check="${escapeHtml(address)}"` : ''
+  const check = address
+    ? ` data-check="${escapeHtml(address)}"${place.rest === '/' ? ' data-root' : ''}`
+    : ''
   const advice = answer.advice.map((line) => `<li>${escapeHtml(line)}</li>`).join('')
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
