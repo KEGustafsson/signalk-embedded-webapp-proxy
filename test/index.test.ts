@@ -57,14 +57,10 @@ function oneApp(overrides: Record<string, unknown> = {}): object {
   return { apps: [{ name: 'Test App', url: 'http://localhost:9000', ...overrides }] }
 }
 
-const UNUSABLE_PAGE: unknown = expect.objectContaining({
-  'X-Embedded-Webapp-Proxy-Error': 'unusable-page',
-})
-
-/** What an error page of this server sends to learn about its app. */
-const checkOf = (app: string, host = ''): Record<string, string> => ({
-  'x-embedded-webapp-proxy-app': `${createHash('sha256').update(host).digest('hex').slice(0, 8)} ${app}`,
-})
+/** Where an error page asks about its app. */
+const checkOf = (app: string, again = false): string =>
+  `/__ewp-check__?app=${app}${again ? '&again' : ''}`
+const READY = '{"ready":true}'
 
 /** The list of apps without the generated ids, which most tests are not about. */
 function listedApps(res: Response): unknown {
@@ -1151,13 +1147,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const check = async (
         id: string,
         meanwhile = (): void => undefined,
-        method = 'GET',
+        again = false,
       ): Promise<Response> => {
         const req = {
-          method,
+          method: 'GET',
           params: { appId: 'grafana' },
-          url: '/login?code=only-once',
-          headers: checkOf(id),
+          url: checkOf(id, again),
+          headers: {},
         } as unknown as Request
         const res = mockErrorResponse()
         const answered = new Promise((resolve) =>
@@ -1166,16 +1162,16 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
         meanwhile()
         await answered
-        // The app itself must never get it: the address may work only once.
+        // The app itself must never get it.
         expect(proxy).not.toHaveBeenCalled()
         return res
       }
 
       it.each([200, 302, 404, 500])('says when the app answers (%s)', async (code) => {
         status = code
-        expect((await check(readId())).writeHead).toHaveBeenCalledWith(204, expect.anything())
+        expect((await check(readId())).end).toHaveBeenCalledWith(READY)
         // Also to a page that does not know the app.
-        expect((await check('')).writeHead).toHaveBeenCalledWith(204, expect.anything())
+        expect((await check('')).end).toHaveBeenCalledWith(READY)
       })
 
       it('says why the app cannot be reached', async () => {
@@ -1183,14 +1179,10 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(errorBody(await check(readId()))).toMatchObject({ reason: 'refused' })
       })
 
-      it('only names the app when asked with HEAD', async () => {
+      it('does not ask the app when the user wants to try again', async () => {
         await new Promise((resolve) => server.close(resolve))
-        const id = readId()
-        expect((await check(id, undefined, 'HEAD')).writeHead).toHaveBeenCalledWith(
-          204,
-          expect.anything(),
-        )
-        expect((await check('other', undefined, 'HEAD')).writeHead).toHaveBeenCalledWith(
+        expect((await check(readId(), undefined, true)).end).toHaveBeenCalledWith(READY)
+        expect((await check('other', undefined, true)).writeHead).toHaveBeenCalledWith(
           409,
           expect.anything(),
         )
@@ -1215,7 +1207,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             { name: 'Other', url: otherUrl },
           ]
           plugin.start({ apps }, jest.fn())
-          expect((await check(readId())).writeHead).toHaveBeenCalledWith(204, expect.anything())
+          expect((await check(readId())).end).toHaveBeenCalledWith(READY)
           expect(asked).not.toHaveBeenCalled()
         } finally {
           await new Promise((resolve) => other.close(resolve))
@@ -1321,12 +1313,13 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           // "Try again" does.
           const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
           const req = {
-            method: 'HEAD',
+            method: 'GET',
             params: { appId: 'grafana' },
-            headers: { host: 'boat:3000', cookie: pair, ...checkOf('', 'boat:3000') },
+            url: checkOf('', true),
+            headers: { host: 'boat:3000', cookie: pair },
           } as unknown as Request
           registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
-          expect(res.writeHead).toHaveBeenCalledWith(204, expect.anything())
+          expect(res.end).toHaveBeenCalledWith(READY)
           const [, cookies] = res.setHeader.mock.calls[0] as [string, string[]]
           visit(cookies[0]!.split(';')[0]!, asPage)
           expect(current()).toHaveBeenCalledTimes(1)
@@ -1347,23 +1340,24 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         it('but not somebody who has opened the address without the panel', () => {
           const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
           const req = {
-            method: 'HEAD',
+            method: 'GET',
             params: { appId: 'grafana' },
-            headers: { host: 'boat:3000', ...checkOf('', 'boat:3000') },
+            url: checkOf('', true),
+            headers: { host: 'boat:3000' },
           } as unknown as Request
           registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
-          expect(res.writeHead).toHaveBeenCalledWith(204, expect.anything())
+          expect(res.end).toHaveBeenCalledWith(READY)
           expect(res.setHeader).not.toHaveBeenCalled()
         })
 
         describe('however its address is written', () => {
-          const ask = (written: string, cookie: string, method = 'GET', headers = {}): Response => {
+          const ask = (written: string, cookie: string, url = '/'): Response => {
             const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
             const req = {
-              method,
+              method: 'GET',
               params: { appId: written },
-              url: '/',
-              headers: { host: 'boat:3000', cookie, ...headers },
+              url,
+              headers: { host: 'boat:3000', cookie },
             } as unknown as Request
             registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
             return res
@@ -1385,7 +1379,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
             // "Try again" is for the place, whichever way it is written.
             for (const written of ['grafana', '0']) {
-              const again = ask(written, cookie, 'HEAD', checkOf('', 'boat:3000'))
+              const again = ask(written, cookie, checkOf('', true))
               const [, cookies] = (again.setHeader as jest.Mock).mock.calls[0] as [string, string[]]
               const bound = cookies.map((line) => line.split(';')[0]).join('; ')
               expect(bound.match(/-(grafana|0)=/g)?.sort()).toEqual(['-0=', '-grafana='])
@@ -1432,27 +1426,18 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           })
         })
 
-        it('and passes on the checks of a page that is not its own', () => {
-          // The app is another Signal K server with this plugin.
-          const headers = checkOf('its-own-id', '127.0.0.1:3001')
-          const { req, res } = visit('', headers)
+        it('and leaves the checks of an app that is a Signal K server itself to that one', () => {
+          const { req } = visit('', {})
+          const inner = '/plugins/signalk-embedded-webapp-proxy/proxy/x/__ewp-check__?app=its-own'
+          proxies[0]!.mockClear()
+          const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
+          registeredHandlers.get('/proxy/:appId')!(
+            { ...req, url: inner } as unknown as Request,
+            res,
+            jest.fn(),
+          )
           expect(proxies[0]).toHaveBeenCalledTimes(1)
           expect(res.writeHead).not.toHaveBeenCalled()
-
-          const { on } = mockCreateProxyMiddleware.mock.calls[0]![0] as {
-            on: { proxyRes: (...args: unknown[]) => void }
-          }
-          const passedOn = (request: unknown): unknown => {
-            const answer = Object.assign(new EventEmitter(), {
-              headers: { 'x-embedded-webapp-proxy-error': 'refused' },
-              pipe: jest.fn(),
-            })
-            const target = { setHeader: jest.fn(), writeHead: jest.fn(), on: jest.fn() }
-            on.proxyRes(answer, request, target)
-            return answer.headers
-          }
-          expect(passedOn(req)).toEqual({ 'x-embedded-webapp-proxy-error': 'refused' })
-          expect(passedOn({ headers: {} })).toEqual({})
         })
 
         it('without getting in the way of another Signal K server', () => {
@@ -1480,8 +1465,21 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         const res = open(ids[0]!, 'grafana')
         expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
         expect(errorBody(res)).toMatchObject({ reason: 'changed' })
-        const check = open(ids[0]!, 'grafana', checkOf(''))
-        expect(errorBody(check)).toMatchObject({ reason: 'changed' })
+      })
+
+      it('tells its error page about the app', () => {
+        const ask = (id: string): Response => {
+          const res = mockErrorResponse()
+          const url = `/open/${id}/grafana${checkOf('', true)}`
+          const params = { id, place: 'grafana' }
+          const req = { method: 'GET', params, url, headers: {} } as unknown as Request
+          registeredGetHandlers.get('/open/:id/:place/__ewp-check__')!(req, res)
+          return res
+        }
+        expect(ask(ids[0]!).end).toHaveBeenCalledWith(READY)
+        expect(errorBody(ask('gone'))).toMatchObject({ reason: 'changed' })
+        void plugin.stop()
+        expect(errorBody(ask(ids[0]!))).toMatchObject({ reason: 'not-started' })
       })
 
       it('leads to none of two entries that cannot be told apart', () => {
@@ -2304,6 +2302,36 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         socket.emit('close')
       })
 
+      it('also gives up on a device that does not answer a WebSocket', () => {
+        jest.useFakeTimers()
+        try {
+          const options = mockCreateProxyMiddleware.mock.calls[0]![0] as {
+            on: { proxyReqWs: (...args: unknown[]) => void }
+          }
+          const socket = Object.assign(new EventEmitter(), { connecting: true })
+          // There is no socket yet when the hook is called.
+          const proxyReq = Object.assign(new EventEmitter(), {
+            setHeader: jest.fn(),
+            destroy: jest.fn(),
+            socket: undefined as unknown,
+          })
+          const connect = (): void => {
+            options.on.proxyReqWs(proxyReq, { headers: {}, socket: {} })
+            proxyReq.socket = socket
+            proxyReq.emit('socket', socket)
+          }
+          connect()
+          socket.emit('connect')
+          jest.advanceTimersByTime(60_000)
+          expect(proxyReq.destroy).not.toHaveBeenCalled()
+          connect()
+          jest.advanceTimersByTime(10_000)
+          expect(proxyReq.destroy).toHaveBeenCalledTimes(1)
+        } finally {
+          jest.useRealTimers()
+        }
+      })
+
       it('lets a connected app take its time', () => {
         jest.useFakeTimers()
         try {
@@ -2448,21 +2476,6 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
     beforeEach(() => {
       mockCreateProxyMiddleware.mockReturnValue(jest.fn() as unknown as MockProxyMiddleware)
     })
-
-    it.each([true, false])(
-      'does not let an app send the error mark of this plugin (rewritePaths: %s)',
-      (rewritePaths) => {
-        plugin.start(oneApp({ rewritePaths }), jest.fn())
-        const headers: Record<string, string> = {
-          'content-type': 'application/json',
-          'x-embedded-webapp-proxy-error': 'changed',
-        }
-        const proxyRes = { headers, statusCode: 200, on: jest.fn(), pipe: jest.fn() }
-        const res = { writeHead: jest.fn(), on: jest.fn() }
-        extractProxyResHandler()(proxyRes as unknown as IncomingMessage, {} as IncomingMessage, res)
-        expect(res.writeHead).toHaveBeenCalledWith(200, { 'content-type': 'application/json' })
-      },
-    )
 
     it('rewrites absolute src attributes in HTML when rewritePaths is enabled', async () => {
       plugin.start(oneApp({ rewritePaths: true }), jest.fn())
@@ -3622,7 +3635,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       await endPromise
 
-      expect(mockRes.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
+      expect(mockRes.writeHead).toHaveBeenCalledWith(502, expect.anything())
+      expect(errorBody(mockRes)).toMatchObject({ reason: 'unusable-page' })
       expect(errorBody(mockRes)['error']).toBe('Bad Gateway: response too large to rewrite')
       expect(mockError).toHaveBeenCalledWith(
         expect.stringContaining('Bad Gateway: response too large to rewrite'),
@@ -3661,7 +3675,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       await endPromise
 
-      expect(mockRes.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
+      expect(mockRes.writeHead).toHaveBeenCalledWith(502, expect.anything())
+      expect(errorBody(mockRes)).toMatchObject({ reason: 'unusable-page' })
       expect(errorBody(mockRes)['error']).toBe('Bad Gateway: decompression error')
     })
 
@@ -3696,7 +3711,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       await endPromise
 
-      expect(mockRes.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
+      expect(mockRes.writeHead).toHaveBeenCalledWith(502, expect.anything())
+      expect(errorBody(mockRes)).toMatchObject({ reason: 'unusable-page' })
       expect(errorBody(mockRes)['error']).toBe('Bad Gateway: upstream error')
     })
 
@@ -3756,7 +3772,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         body: zlib.brotliCompressSync(big),
       })
 
-      expect(res.writeHead).toHaveBeenCalledWith(502, UNUSABLE_PAGE)
+      expect(res.writeHead).toHaveBeenCalledWith(502, expect.anything())
+      expect(errorBody(res)).toMatchObject({ reason: 'unusable-page' })
     })
 
     it('streams through (does not rewrite) HTML declared as a non-UTF-8 charset', async () => {
