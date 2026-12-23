@@ -57,9 +57,16 @@ function oneApp(overrides: Record<string, unknown> = {}): object {
   return { apps: [{ name: 'Test App', url: 'http://localhost:9000', ...overrides }] }
 }
 
-/** Where an error page asks about its app. */
-const checkOf = (app: string, again = false): string =>
-  `/__ewp-check__?app=${app}${again ? '&again' : ''}`
+/** What an error page asks about its app, for a request to the route of that. */
+const checkOf = (
+  app: string,
+  { again = false, host = '', place = 'grafana', route = 'proxy' } = {},
+): { url: string; originalUrl: string } => {
+  const root = `/plugins/signalk-embedded-webapp-proxy/${route}/${place}`
+  const key = createHash('sha256').update(`${host}${root}`).digest('hex').slice(0, 12)
+  const url = `/__ewp-check__?at=${key}&app=${app}${again ? '&again' : ''}&time=1`
+  return { url, originalUrl: root + url }
+}
 const READY = '{"ready":true}'
 
 /** The list of apps without the generated ids, which most tests are not about. */
@@ -1152,7 +1159,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         const req = {
           method: 'GET',
           params: { appId: 'grafana' },
-          url: checkOf(id, again),
+          ...checkOf(id, { again }),
           headers: {},
         } as unknown as Request
         const res = mockErrorResponse()
@@ -1315,7 +1322,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           const req = {
             method: 'GET',
             params: { appId: 'grafana' },
-            url: checkOf('', true),
+            ...checkOf('', { again: true, host: 'boat:3000' }),
             headers: { host: 'boat:3000', cookie: pair },
           } as unknown as Request
           registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
@@ -1342,7 +1349,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           const req = {
             method: 'GET',
             params: { appId: 'grafana' },
-            url: checkOf('', true),
+            ...checkOf('', { again: true, host: 'boat:3000' }),
             headers: { host: 'boat:3000' },
           } as unknown as Request
           registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
@@ -1351,12 +1358,16 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         })
 
         describe('however its address is written', () => {
-          const ask = (written: string, cookie: string, url = '/'): Response => {
+          const ask = (
+            written: string,
+            cookie: string,
+            address: object = { url: '/' },
+          ): Response => {
             const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
             const req = {
               method: 'GET',
               params: { appId: written },
-              url,
+              ...address,
               headers: { host: 'boat:3000', cookie },
             } as unknown as Request
             registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
@@ -1379,7 +1390,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
             // "Try again" is for the place, whichever way it is written.
             for (const written of ['grafana', '0']) {
-              const again = ask(written, cookie, checkOf('', true))
+              const again = ask(
+                written,
+                cookie,
+                checkOf('', { again: true, host: 'boat:3000', place: written }),
+              )
               const [, cookies] = (again.setHeader as jest.Mock).mock.calls[0] as [string, string[]]
               const bound = cookies.map((line) => line.split(';')[0]).join('; ')
               expect(bound.match(/-(grafana|0)=/g)?.sort()).toEqual(['-0=', '-grafana='])
@@ -1426,18 +1441,26 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           })
         })
 
-        it('and leaves the checks of an app that is a Signal K server itself to that one', () => {
-          const { req } = visit('', {})
-          const inner = '/plugins/signalk-embedded-webapp-proxy/proxy/x/__ewp-check__?app=its-own'
-          proxies[0]!.mockClear()
-          const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
-          registeredHandlers.get('/proxy/:appId')!(
-            { ...req, url: inner } as unknown as Request,
-            res,
-            jest.fn(),
-          )
-          expect(proxies[0]).toHaveBeenCalledTimes(1)
-          expect(res.writeHead).not.toHaveBeenCalled()
+        it('and leaves the checks of another Signal K server to that one', () => {
+          const inner = checkOf('its-own', { host: '127.0.0.1:3001', place: '0' }).url
+          const plugins = '/plugins/signalk-embedded-webapp-proxy/proxy'
+          for (const url of [
+            // The whole server is an app here, or only one of its apps.
+            `${plugins}/0${inner}`,
+            inner,
+          ]) {
+            const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
+            const req = {
+              method: 'GET',
+              params: { appId: 'grafana' },
+              url,
+              originalUrl: `${plugins}/grafana${url}`,
+              headers: { host: 'boat:3000' },
+            } as unknown as Request
+            registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+            expect(res.writeHead).not.toHaveBeenCalled()
+          }
+          expect(proxies[0]).toHaveBeenCalledTimes(2)
         })
 
         it('without getting in the way of another Signal K server', () => {
@@ -1470,9 +1493,9 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       it('tells its error page about the app', () => {
         const ask = (id: string): Response => {
           const res = mockErrorResponse()
-          const url = `/open/${id}/grafana${checkOf('', true)}`
+          const address = checkOf('', { again: true, route: `open/${id}` })
           const params = { id, place: 'grafana' }
-          const req = { method: 'GET', params, url, headers: {} } as unknown as Request
+          const req = { method: 'GET', params, ...address, headers: {} } as unknown as Request
           registeredGetHandlers.get('/open/:id/:place/__ewp-check__')!(req, res)
           return res
         }
