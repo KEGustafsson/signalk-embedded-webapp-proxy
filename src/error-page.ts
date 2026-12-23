@@ -12,7 +12,7 @@ export const ERROR_HEADER = 'X-Embedded-Webapp-Proxy-Error'
  * change of the settings, the address can lead to another app.
  *
  * With HEAD, only the app at the address is checked, not whether it runs. If the
- * page knows no app, the browser is from then on meant for the app that is there.
+ * page has said that this is another app now, the browser is bound to that one.
  */
 export const APP_HEADER = 'X-Embedded-Webapp-Proxy-App'
 
@@ -187,7 +187,7 @@ var login=r.status===401||r.status===403;
 if(!now&&!login&&r.status>=400)throw 0;
 if(now==='changed'||app&&now==='unknown-app'){over=true;clearInterval(timer);body.classList.add('changed');
 say('The settings of this app were changed. Open it again from the list of apps.')}
-else if(app&&now==='not-started')say('Signal K is still starting this plugin.');
+else if(app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
 else if(clicked){if(start)location.href=start;else location.reload()}
 else if(now===code){wait=0;say('')}

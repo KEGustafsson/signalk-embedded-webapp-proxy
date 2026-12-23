@@ -1327,6 +1327,30 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           expect(current()).toHaveBeenCalledTimes(1)
         })
 
+        it('and says so on pages that were opened when there was no app', () => {
+          const [pair] = cookieFor('boat:3000').split(';')
+          const appOn = (page: Response): string | undefined =>
+            /data-app="([^"]*)"/.exec((page.end as jest.Mock).mock.calls[0]![0] as string)?.[1]
+          plugin.start({ apps: [] }, jest.fn())
+          expect(appOn(visit(pair!, asPage).res)).toBe(ids[0])
+          expect(appOn(visit('', asPage).res)).toBe('')
+          void plugin.stop()
+          expect(appOn(visit(pair!, asPage).res)).toBe(ids[0])
+          expect(appOn(visit('', asPage).res)).toBe('')
+        })
+
+        it('but not somebody who has opened the address without the panel', () => {
+          const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
+          const req = {
+            method: 'HEAD',
+            params: { appId: 'grafana' },
+            headers: { host: 'boat:3000', 'x-embedded-webapp-proxy-app': '' },
+          } as unknown as Request
+          registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+          expect(res.writeHead).toHaveBeenCalledWith(204, expect.anything())
+          expect(res.setHeader).not.toHaveBeenCalled()
+        })
+
         it('without getting in the way of another Signal K server', () => {
           // The same host with another port, or one that is an app here itself.
           const [other] = cookieFor('boat:3001').split(';')

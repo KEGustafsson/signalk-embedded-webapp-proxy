@@ -461,7 +461,10 @@ describe('when the settings are changed on another device', () => {
   })
 
   it('forgets the chosen first app when another entry cannot be told apart from it', async () => {
-    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id of Grafana')
+    window.localStorage.setItem(
+      'signalk-embedded-webapp-proxy.firstApp',
+      ' id of Grafana id of Grafana',
+    )
     goTo(addressOf(`_1-${encodeURIComponent('id of Portainer')}`))
     const [grafana, portainer] = numbered(['Grafana', 'Portainer'])
     await renderPanel([grafana!, portainer!])
@@ -472,7 +475,7 @@ describe('when the settings are changed on another device', () => {
   })
 
   it('does not open another app in place of the chosen first one', async () => {
-    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer old-id')
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer old-id old-id')
     await renderPanel()
     expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
   })
@@ -522,7 +525,7 @@ describe('what is shown first', () => {
     openMenu('Portainer')
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
     expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBe(
-      'portainer id1',
+      'portainer id1 id1',
     )
 
     openMenu('Portainer')
@@ -533,13 +536,13 @@ describe('what is shown first', () => {
   })
 
   it('opens the chosen first app', async () => {
-    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer id1')
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', 'portainer id1 id1')
     await renderPanel()
     expect(screen.getByTitle('Portainer')).toBeInTheDocument()
   })
 
   it('opens the chosen first app also after a change of the order', async () => {
-    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2 id2')
     await renderPanel([APPS[2]!, APPS[0]!].map((app, index) => ({ ...app, index })))
     expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/open/id2/0`)
   })
@@ -552,9 +555,9 @@ describe('what is shown first', () => {
     const bookmark = window.location.href
     cleanup()
     goTo(addressOf())
-    const changed = APPS.map((app) => ({ ...app, id: `new ${app.id}` }))
+    const changed = APPS.map((app) => ({ ...app, id: `new-${app.id}` }))
     await renderPanel(changed)
-    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/open/new id2/2`)
+    expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/open/new-id2/2`)
     // So do bookmarks of an app that has no name in links.
     expect(window.location.href).toBe(bookmark)
   })
@@ -563,15 +566,36 @@ describe('what is shown first', () => {
     await renderPanel()
     fireEvent.click(tile('Node-RED'))
     await settle()
-    serve(APPS.map((app) => ({ ...app, id: `new ${app.id}` })))
+    serve(APPS.map((app) => ({ ...app, id: `new-${app.id}` })))
     fireEvent(document, new Event('visibilitychange'))
     await settle()
     expect(document.querySelector('iframe')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Node-RED was closed')
   })
 
+  it('tells entries with the same address but other settings apart', async () => {
+    const twin = { ...APPS[2]!, index: 3, id: 'id2-rewritten', name: 'Twin' }
+    const stored = (): string | null =>
+      window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')
+    await renderPanel([APPS[2]!, twin])
+    fireEvent.click(tile('Twin'))
+    openMenu('Twin')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Show this app first' }))
+    cleanup()
+    goTo(addressOf())
+    await renderPanel([APPS[2]!, twin])
+    expect(screen.getByTitle('Twin')).toBeInTheDocument()
+    cleanup()
+
+    // Not when the chosen one has other settings now: it can be either of them.
+    goTo(addressOf())
+    await renderPanel([APPS[2]!, { ...twin, id: 'id2-changed' }])
+    expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+    expect(stored()).toBeNull()
+  })
+
   it('forgets a choice that fits two entries, and does not offer it for them', async () => {
-    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
+    window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2 id2')
     await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Twin' }])
     expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
     expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBeNull()

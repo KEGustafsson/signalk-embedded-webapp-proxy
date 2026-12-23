@@ -7,6 +7,7 @@ import {
   appRef,
   appUrl,
   loadEntries,
+  remembered,
   saveEntries,
   type AppEntry,
   type AppInfo,
@@ -53,18 +54,20 @@ const AppPanel: React.FC = () => {
 
   React.useEffect(() => {
     if (state !== 'ready' || readApp() !== null) return
-    const chosen =
-      apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === readFirstApp())
+    const chosen = apps.length === 1 ? apps : remembered(apps, readFirstApp())
     if (chosen.length === 1) replace(appKey(chosen[0]!))
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
 
   React.useEffect(() => {
-    // Two entries that lead to the same place cannot be told apart. Forget the
-    // choice, or it would move to the other one when the chosen one is removed.
-    if (apps.filter((app) => appIdentity(app) === firstApp).length < 2) return
-    setFirstApp(null)
-    saveFirstApp(null)
+    // Entries that are the same cannot be told apart. Forget the choice, or it
+    // would move to the other one when the chosen one is removed. And keep up
+    // with changes of the way to reach the app.
+    const [chosen, another] = remembered(apps, firstApp)
+    const next = !chosen ? firstApp : another ? null : appIdentity(chosen)
+    if (next === firstApp) return
+    setFirstApp(next)
+    saveFirstApp(next)
   }, [apps, firstApp])
 
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
@@ -129,7 +132,7 @@ const AppPanel: React.FC = () => {
     }
   }
 
-  // Two entries that lead to the same place cannot be told apart later.
+  // Two entries that are the same cannot be told apart later.
   const canOpenFirst = (app: AppInfo): boolean =>
     apps.filter((other) => appIdentity(other) === appIdentity(app)).length === 1
 
