@@ -362,10 +362,16 @@ describe('what is shown first', () => {
     expect(screen.getByTitle('Node-RED')).toHaveAttribute('src', `${PLUGIN}/proxy/0/`)
   })
 
-  it('shows the list when the choice fits two entries', async () => {
+  it('forgets a choice that fits two entries, and does not offer it for them', async () => {
     window.localStorage.setItem('signalk-embedded-webapp-proxy.firstApp', ' id2')
-    await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Node-RED again' }])
+    await renderPanel([APPS[2]!, { ...APPS[2]!, index: 3, name: 'Twin' }])
     expect(screen.getByRole('heading', { name: 'Apps' })).toBeInTheDocument()
+    expect(window.localStorage.getItem('signalk-embedded-webapp-proxy.firstApp')).toBeNull()
+
+    fireEvent.click(tile('Twin'))
+    openMenu('Twin')
+    expect(screen.getByRole('menuitem', { name: 'Reload this app' })).toBeInTheDocument()
+    expect(screen.queryByText('Show this app first')).not.toBeInTheDocument()
   })
 
   it('works when the browser blocks storage', async () => {
