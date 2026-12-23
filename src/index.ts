@@ -8,6 +8,7 @@ import { createBrotliDecompress, createGunzip, createInflate } from 'zlib'
 import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http-proxy-middleware'
 import {
   APP_HEADER,
+  ERROR_HEADER,
   CHANGED_ANSWER,
   NOT_STARTED_ANSWER,
   sendError,
@@ -1454,6 +1455,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
               proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
+                // Only this plugin may say that an answer is its own error.
+                delete proxyRes.headers[ERROR_HEADER.toLowerCase()]
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {
