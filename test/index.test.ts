@@ -1535,13 +1535,22 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         describe('also when it is another Signal K server', () => {
           const INNER = '/plugins/x/proxy/0'
           /** What the browser gets when the app answers with these headers. */
+          const flushHeaders = jest.fn()
           const passOn = (sent: object, req: object): Record<string, unknown> => {
-            const { on } = mockCreateProxyMiddleware.mock.calls[0]![0] as {
-              on: { proxyRes: (...args: unknown[]) => void }
-            }
+            flushHeaders.mockClear()
+            const ofGrafana = mockCreateProxyMiddleware.mock.calls
+              .map(
+                ([options]) =>
+                  options as {
+                    target: string
+                    on: { proxyRes: (...args: unknown[]) => void }
+                  },
+              )
+              .filter(({ target }) => target.includes('localhost:3000'))
+            const { on } = ofGrafana.at(-1)!
             const headers = { ...sent } as Record<string, unknown>
             const answer = Object.assign(new EventEmitter(), { headers, pipe: jest.fn() })
-            const res = { setHeader: jest.fn(), writeHead: jest.fn(), on: jest.fn() }
+            const res = { writeHead: jest.fn(), on: jest.fn(), flushHeaders }
             const request = {
               method: 'GET',
               params: { appId: 'grafana' },
@@ -1573,6 +1582,15 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             ])
           })
 
+          it('without a delay that could undo a newer choice', () => {
+            plugin.start({ apps: apps.map((app) => ({ ...app, rewritePaths: true })) }, jest.fn())
+            const html = { 'content-type': 'text/html', 'x-ewp-page': '1' }
+            expect(passOn(html, {})).toHaveProperty('set-cookie')
+            expect(flushHeaders).toHaveBeenCalledTimes(1)
+            passOn({ 'content-type': 'text/css' }, {})
+            expect(flushHeaders).not.toHaveBeenCalled()
+          })
+
           it('but not if its place was given to another app meanwhile', () => {
             const late = { 'x-ewp-page': '1' }
             const [grafana, ...others] = apps
@@ -1592,10 +1610,16 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             const [pair] = cookieFor('boat:3000').split(';')
             visit(pair!, {}, { method, originalUrl })
             expect(proxies[0]).toHaveBeenCalledTimes(1)
-            for (const cookie of ['session=secret', pair!.replace(/=.*/, '=other')]) {
+            for (const [cookie, next] of [
+              // The page asks the user before it opens the app.
+              ['session=secret', 'Grafana'],
+              // The next page does.
+              [pair!.replace(/=.*/, '=other'), undefined],
+            ] as const) {
               const { res } = visit(cookie, {}, { method, originalUrl })
               expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
               expect(errorBody(res)).toMatchObject({ reason: 'changed' })
+              expect((errorBody(res) as { next?: string }).next).toBe(next)
             }
             expect(proxies[0]).toHaveBeenCalledTimes(1)
             // Other requests are not checks.
