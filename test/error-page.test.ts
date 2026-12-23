@@ -401,12 +401,13 @@ describe('the script of the error page', () => {
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
 
-    // The user can always open a page that is there.
+    // The user can always open an app that is there, also one without this address.
     open('refused', 'id-1')
-    answers = [404, 200]
+    answers = [502, 404]
     click()
     await settle()
     expect(state.textContent).toBe('Signal K does not answer.')
+    expect(reload).not.toHaveBeenCalled()
     click()
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
