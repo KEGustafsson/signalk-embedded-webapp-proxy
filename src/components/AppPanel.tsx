@@ -155,7 +155,10 @@ const AppPanel: React.FC = () => {
     return () => document.removeEventListener('focusin', update)
   }, [])
   React.useEffect(() => {
-    if (!hadFocus.current || (document.activeElement ?? document.body) !== document.body) return
+    const active = document.activeElement ?? document.body
+    // An app keeps the focus while it is hidden behind the list.
+    const isHidden = !!root.current?.contains(active) && active.closest('[hidden]') !== null
+    if (!isHidden && !(hadFocus.current && active === document.body)) return
     root.current?.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true })
   }, [shown, state, barVisible, settingUp])
 
