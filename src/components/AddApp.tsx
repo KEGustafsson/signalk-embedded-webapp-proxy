@@ -1,10 +1,11 @@
 import React from 'react'
-import type { FailureReason } from '../shared/failure'
-import { origin, uncheckedUrl } from './address'
+import { origin, uncheckedAddress } from './address'
 import { entryName, entryUrl, fetchSignalKApps, findApps, inspect, type AppEntry } from './api'
 import { suggestAppPath } from './appPath'
+import { Button } from './Button'
 import { AppBadge } from './icons'
-import { Problem } from './Problem'
+import { useLifetime } from './lifetime'
+import { Problem, type AddressProblem } from './Problem'
 
 interface AddAppProps {
   apps: AppEntry[]
@@ -32,30 +33,35 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
   const signalK = useFound(fetchSignalKApps)
   const [address, setAddress] = React.useState('')
   const [checking, setChecking] = React.useState(false)
-  const [problem, setProblem] = React.useState<FailureReason | 'invalid' | null>(null)
+  const [problem, setProblem] = React.useState<AddressProblem | null>(null)
+  const lifetime = useLifetime()
 
   const add = (entry: AppEntry): void =>
     onAdd({ ...entry, appPath: suggestAppPath(entryName(entry), apps) })
 
-  const check = async (): Promise<void> => {
+  const check = async (trust = false): Promise<void> => {
+    const { signal } = lifetime.current
     setChecking(true)
     setProblem(null)
     try {
-      const result = await inspect(address)
+      const result = await inspect(address, { trust, signal })
+      if (signal.aborted) return
       if (result.ok) add({ ...result.app })
-      else setProblem(result.reason)
+      else setProblem(result)
     } catch {
-      setProblem('unknown')
+      if (!signal.aborted) setProblem({ reason: 'unknown' })
     } finally {
-      setChecking(false)
+      if (!signal.aborted) setChecking(false)
     }
   }
 
   const addUnchecked = (): void => {
-    const url = uncheckedUrl(address)
-    if (url === null) setProblem('invalid')
-    else add({ name: new URL(url, location.href).hostname, url, rewritePaths: true })
+    const place = uncheckedAddress(problem?.address ?? address)
+    if (place === null) setProblem({ reason: 'invalid' })
+    else add({ name: new URL(place.url, location.href).hostname, ...place, rewritePaths: true })
   }
+
+  const inactive = busy || checking
 
   const list = (found: Found, nothing: string): React.ReactNode => {
     if (found === 'searching') return <p role="status">Searching…</p>
@@ -73,15 +79,14 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
               <span className="ewp-row-name">{entryName(entry)}</span>
               {!entry.url?.startsWith('/') && <span className="ewp-row-address">{entry.url}</span>}
             </span>
-            <button
-              type="button"
-              className="ewp-button ewp-outline"
+            <Button
+              className="ewp-outline"
               aria-label={`Add ${entryName(entry)}`}
-              disabled={busy || checking}
+              inactive={inactive}
               onClick={() => add(entry)}
             >
               Add
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -101,7 +106,10 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
           <input
             className="ewp-input"
             value={address}
-            onChange={(event) => setAddress(event.target.value)}
+            onChange={(event) => {
+              setAddress(event.target.value)
+              setProblem(null)
+            }}
             placeholder="192.168.1.10:3000"
             inputMode="url"
             autoCapitalize="none"
@@ -109,27 +117,31 @@ export const AddApp: React.FC<AddAppProps> = ({ apps, busy, onAdd }) => {
             spellCheck={false}
           />
           <span className="ewp-hint">
-            What you type in a browser to open it. Everything else is worked out for you.
+            What you type in a browser to open it, or the address of any page of the app that you
+            want to see first. Everything else is worked out for you.
           </span>
         </label>
-        {problem && <Problem reason={problem} />}
+        {problem && <Problem reason={problem.reason} />}
         <div className="ewp-actions">
-          <button
+          <Button
             type="submit"
-            className="ewp-button ewp-primary"
-            disabled={busy || checking || address.trim() === ''}
+            className="ewp-primary"
+            inactive={inactive}
+            disabled={address.trim() === ''}
           >
             {checking ? 'Checking…' : problem ? 'Check again' : 'Add'}
-          </button>
-          {problem && problem !== 'invalid' && (
-            <button
-              type="button"
-              className="ewp-button"
-              disabled={busy || checking}
-              onClick={addUnchecked}
-            >
-              Add it anyway
-            </button>
+          </Button>
+          {problem?.reason === 'certificate' ? (
+            <Button inactive={inactive} onClick={() => void check(true)}>
+              Trust it and add
+            </Button>
+          ) : (
+            problem &&
+            problem.reason !== 'invalid' && (
+              <Button inactive={inactive} onClick={addUnchecked}>
+                Add it anyway
+              </Button>
+            )
           )}
         </div>
       </form>

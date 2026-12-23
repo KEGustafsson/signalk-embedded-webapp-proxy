@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings are kept.
 - Adding an app needs only its address. The plugin works out the protocol,
   whether to adjust links, and the name. Apps on your own network may use a
-  certificate that cannot be verified; for other addresses you decide.
+  certificate that cannot be verified; for other addresses you are asked.
+- The address of any page of an app can be used, such as a Grafana dashboard.
+  The app then opens with that page. In the settings file, it is `startPage`.
 - Apps on the same device and the other webapps of the Signal K server are
   offered for adding with one tap.
 - A webapp of the Signal K server can be opened directly instead of through
@@ -29,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The old toolbar hid itself and came back only when a mouse pointer touched a
   6-pixel strip.
 - Full screen mode, with a handle to bring the bar back.
-- The last three apps keep running in the background while you use another one.
+- The three apps used last keep running, including the one on screen, so nothing
+  typed is lost when switching between them.
 - The open app is part of the page address: the browser's Back button returns
   to the list, a reload keeps the app open, and apps can be bookmarked.
 - "Show this app first" for each browser.

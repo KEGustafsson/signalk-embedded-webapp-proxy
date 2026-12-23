@@ -2,6 +2,7 @@ import type { Plugin, ServerAPI } from '@signalk/server-api'
 import express from 'express'
 import * as http from 'http'
 import type { AddressInfo } from 'net'
+import * as inspecting from '../src/inspect'
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pluginFactory = require('../src/index') as (app: ServerAPI) => Plugin
@@ -92,13 +93,34 @@ describe('routes', () => {
         rewritePaths: false,
       },
     })
-    for (const address of ['//evil.example/', `${PLUGIN}/proxy/0/`]) {
+    for (const address of ['//evil.example/', '/.//evil.example/', `${PLUGIN}/proxy/0/`]) {
       await expect(post('/inspect', { address })).resolves.toEqual({ ok: false, reason: 'invalid' })
     }
   })
 
-  it('searches this device', async () => {
-    expect(Array.isArray(await post('/find', {}))).toBe(true)
+  it('searches this device, except for Signal K itself', async () => {
+    const find = jest.spyOn(inspecting, 'findApps').mockResolvedValue([])
+    await expect(post('/find', {})).resolves.toEqual([])
+    expect(find).toHaveBeenCalledWith(new Set([Number(new URL(base).port)]), expect.anything())
+    find.mockRestore()
+  })
+
+  it('opens the page that was chosen as the first one', async () => {
+    start(
+      { name: 'Engine', url: appUrl, startPage: '/d/abc/engine?kiosk#top' },
+      { name: 'Grafana', url: appUrl },
+      { name: 'Odd', url: appUrl, startPage: '//evil.example/../x y', appPath: 'odd' },
+    )
+    const apps = await readApps()
+    const open = async ({ id }: Record<string, unknown>, place: string): Promise<string | null> => {
+      const url = `${base}${PLUGIN}/open/${String(id)}/${place}`
+      return (await fetch(url, { redirect: 'manual' })).headers.get('location')
+    }
+    expect(await open(apps[0]!, '0')).toBe(`${PLUGIN}/proxy/0/d/abc/engine?kiosk#top`)
+    expect(await open(apps[1]!, '1')).toBe(`${PLUGIN}/proxy/1/`)
+    // It stays within the app.
+    expect(await open(apps[2]!, 'odd')).toBe(`${PLUGIN}/proxy/odd/x%20y`)
+    expect(new Set(apps.map(({ id }) => id)).size).toBe(3)
   })
 
   it("serves an app's icon, asks for it once, and lets it run no scripts", async () => {
@@ -178,6 +200,8 @@ describe('routes', () => {
 
     it.each([
       '//evil.example/',
+      '/..//evil.example/',
+      `/skServer${PLUGIN}/proxy/0/`,
       '/\\evil.example/',
       `${PLUGIN}/proxy/0/`,
       `${PLUGIN.toUpperCase()}/proxy/0/`,

@@ -1,4 +1,4 @@
-import type { AddressInfo } from 'net'
+import net, { type AddressInfo } from 'net'
 import { EventEmitter } from 'events'
 import http from 'http'
 import https from 'https'
@@ -8,25 +8,11 @@ import {
   findApps,
   findIconUrl,
   inspectAddress,
-  readAddress,
   readTitle,
 } from '../src/inspect'
+import type { InspectResult } from '../src/shared/setup'
 
 const anyHost = (): boolean => true
-
-describe('readAddress', () => {
-  it.each([
-    ['192.168.1.5:3000', ['http://192.168.1.5:3000', 'https://192.168.1.5:3000']],
-    ['  nas.local ', ['http://nas.local', 'https://nas.local']],
-    ['nas.local:9443', ['https://nas.local:9443', 'http://nas.local:9443']],
-    [':1880', ['http://127.0.0.1:1880', 'https://127.0.0.1:1880']],
-    ['1880/ui', ['http://127.0.0.1:1880/ui', 'https://127.0.0.1:1880/ui']],
-    ['HTTPS://nas', ['HTTPS://nas', 'http://nas']],
-    ['ftp://nas', ['ftp://nas']],
-  ])('reads "%s"', (typed, addresses) => {
-    expect(readAddress(typed)).toEqual(addresses)
-  })
-})
 
 describe('isOwnNetwork', () => {
   it.each(['localhost', 'nas', 'nas.local', '127.0.0.1', '10.1.2.3', '172.20.0.5', '192.168.1.5'])(
@@ -137,7 +123,36 @@ describe('with a running app', () => {
 
   it('reports a page that does not exist', async () => {
     handler = (_req, res) => res.writeHead(404).end()
-    await expect(inspect()).resolves.toEqual({ ok: false, reason: 'no-page' })
+    await expect(inspect()).resolves.toEqual({
+      ok: false,
+      reason: 'no-page',
+      address: `http://127.0.0.1:${port}/`,
+    })
+  })
+
+  it('makes the whole app available when the address of one of its pages is typed', async () => {
+    const asked: (string | undefined)[] = []
+    handler = (req, res) => {
+      asked.push(req.url)
+      html('<title>Engine - Grafana</title><script src="/public/app.js"></script>')(req, res)
+    }
+    await expect(inspect(`127.0.0.1:${port}/d/abc/engine?kiosk`)).resolves.toMatchObject({
+      ok: true,
+      app: {
+        name: 'Engine - Grafana',
+        url: `http://127.0.0.1:${port}/`,
+        startPage: 'd/abc/engine?kiosk',
+      },
+    })
+    expect(asked).toEqual(['/d/abc/engine?kiosk'])
+  })
+
+  it('accepts an app that answers "400 Bad Request" itself', async () => {
+    handler = (_req, res) => res.writeHead(400).end()
+    await expect(inspect()).resolves.toMatchObject({
+      ok: true,
+      app: { url: `http://127.0.0.1:${port}/` },
+    })
   })
 
   it('does not follow a redirect to another host', async () => {
@@ -161,8 +176,20 @@ describe('with a running app', () => {
   })
 
   it('does not read more of a huge page than it needs', async () => {
-    handler = html(`<title>Big</title>${'x'.repeat(3 * 1024 * 1024)}`)
+    let sent = 0
+    let timer: NodeJS.Timeout
+    const closed = new Promise<void>((resolve) => {
+      handler = (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html' }).write('<title>Big</title>')
+        // Would go on for ever.
+        timer = setInterval(() => (sent += res.write('x'.repeat(100_000)) ? 1 : 1), 1)
+        res.on('close', resolve)
+      }
+    })
     await expect(inspect()).resolves.toMatchObject({ app: { name: 'Big' } })
+    await closed
+    clearInterval(timer!)
+    expect(sent).toBeGreaterThan(4)
   })
 
   describe('icons', () => {
@@ -244,10 +271,17 @@ describe('certificates that cannot be verified', () => {
     jest.spyOn(http, 'get').mockImplementation(() => {
       throw Object.assign(new Error(), { code: 'ECONNREFUSED' })
     })
-    await expect(inspectAddress('app.example.com:9443', anyHost)).resolves.toEqual({
-      ok: false,
-      reason: 'certificate',
-    })
+    for (const typed of ['app.example.com:9443', 'app.example.com:5001']) {
+      await expect(inspectAddress(typed, anyHost)).resolves.toEqual({
+        ok: false,
+        reason: 'certificate',
+        address: `https://${typed}/`,
+      })
+      await expect(inspectAddress(typed, anyHost, { trust: true })).resolves.toMatchObject({
+        ok: true,
+        app: { name: 'NAS', url: `https://${typed}/`, allowSelfSigned: true },
+      })
+    }
   })
 })
 
@@ -273,25 +307,68 @@ describe('inspectAddress without a usable app', () => {
     await expect(inspectAddress('127.0.0.1:1', anyHost)).resolves.toEqual({
       ok: false,
       reason: 'refused',
+      address: 'http://127.0.0.1:1/',
     })
+  })
+
+  it('names the address with https for a port that is known for it', async () => {
+    jest.spyOn(https, 'get').mockImplementation(() => {
+      throw Object.assign(new Error(), { code: 'ETIMEDOUT' })
+    })
+    jest.spyOn(http, 'get').mockImplementation(() => {
+      throw Object.assign(new Error(), { code: 'ETIMEDOUT' })
+    })
+    await expect(inspectAddress('nas:9443', anyHost)).resolves.toEqual({
+      ok: false,
+      reason: 'timeout',
+      address: 'https://nas:9443/',
+    })
+    jest.restoreAllMocks()
+  })
+
+  it('does not blame https:// when nobody has typed it', async () => {
+    // Like the port on which Signal K sends NMEA 0183.
+    const server = net.createServer((socket) => socket.end('$GPGGA,123519\r\n'))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    await expect(inspectAddress(`127.0.0.1:${port}`, anyHost)).resolves.toEqual({
+      ok: false,
+      reason: 'unknown',
+      address: `http://127.0.0.1:${port}/`,
+    })
+    server.close()
   })
 })
 
 describe('findApps', () => {
-  it('returns what answers, and skips the port of Signal K', async () => {
+  const app = (name: string, url: string): InspectResult => ({
+    ok: true,
+    app: { name, url, allowSelfSigned: false, rewritePaths: true },
+  })
+  const find = async (skipPorts: number[], answers: Record<string, InspectResult>) => {
     const asked: string[] = []
-    const apps = await findApps(new Set([3000]), (address) => {
+    const apps = await findApps(new Set(skipPorts), (address) => {
       asked.push(address)
-      return Promise.resolve(
-        address === '127.0.0.1:1880'
-          ? {
-              ok: true,
-              app: { name: 'Node-RED', url: address, allowSelfSigned: false, rewritePaths: true },
-            }
-          : { ok: false, reason: 'refused' },
-      )
+      return Promise.resolve(answers[address] ?? { ok: false, reason: 'refused' })
     })
-    expect(apps.map((app) => app.name)).toEqual(['Node-RED'])
+    return { asked, names: apps.map(({ name }) => name) }
+  }
+
+  it('returns what answers, and skips the port of Signal K', async () => {
+    const { asked, names } = await find([3000], {
+      '127.0.0.1:1880': app('Node-RED', 'http://127.0.0.1:1880/'),
+      '127.0.0.1:3000': app('Signal K', 'http://127.0.0.1:3000/'),
+    })
+    expect(names).toEqual(['Node-RED'])
     expect(asked).not.toContain('127.0.0.1:3000')
+  })
+
+  it('counts ports that lead to another one only once, and not at all if that is Signal K', async () => {
+    const { names } = await find([3443], {
+      '127.0.0.1:80': app('NAS', 'https://127.0.0.1/'),
+      '127.0.0.1:443': app('NAS', 'https://127.0.0.1/'),
+      '127.0.0.1:3000': app('Signal K', 'https://127.0.0.1:3443/'),
+    })
+    expect(names).toEqual(['NAS'])
   })
 })

@@ -1,9 +1,17 @@
 import React from 'react'
 
 /**
- * The open app is part of the page address (`#/e/<module>?app=grafana`), so
- * the browser's Back button returns to the list of apps, a reload keeps the
+ * The open app is part of the page address (`/admin/?app=grafana#/e/<module>`),
+ * so the browser's Back button returns to the list of apps, a reload keeps the
  * app open, and an app can be bookmarked.
+ *
+ * It is not in the part after the `#`. That one belongs to the admin page. On
+ * older servers, any change of it makes the admin page build the panel anew, and
+ * every running app would start over.
+ *
+ * It stays in the address when the user leaves for another page of the admin UI,
+ * and brings the app back when they return. Removing it there would break the
+ * Back button of older servers, which only notices changes after the `#`.
  */
 
 const APP = 'app'
@@ -19,20 +27,17 @@ export interface Place {
   beside: string | null
 }
 
-function splitHash(): { path: string; params: URLSearchParams } {
-  const [path = '', query = ''] = window.location.hash.split('?', 2)
-  return { path, params: new URLSearchParams(query) }
-}
-
 export function readPlace(): Place {
-  const { params } = splitHash()
-  const app = params.get(APP)
-  return { app, beside: app === null ? null : params.get(BESIDE) }
+  const params = new URLSearchParams(window.location.search)
+  // Newer servers redirect to an address that ends with a slash. No key has one.
+  const read = (name: string): string | null => params.get(name)?.replace(/\/$/, '') ?? null
+  const app = read(APP)
+  return { app, beside: app === null ? null : read(BESIDE) }
 }
 
 /** The page address of a place. */
 export function hrefFor(app: string | null, beside: string | null = null): string {
-  const { path, params } = splitHash()
+  const params = new URLSearchParams(window.location.search)
   const set = (name: string, value: string | null): void => {
     if (value === null) params.delete(name)
     else params.set(name, value)
@@ -40,7 +45,7 @@ export function hrefFor(app: string | null, beside: string | null = null): strin
   set(APP, app)
   set(BESIDE, app === null ? null : beside)
   const query = params.toString()
-  return `${path || '#'}${query ? `?${query}` : ''}`
+  return `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
 }
 
 export interface Navigation extends Place {
@@ -55,15 +60,13 @@ export function useNavigation(): Navigation {
 
   React.useEffect(() => {
     const update = (): void => setPlace(readPlace())
-    window.addEventListener('hashchange', update)
-    return () => window.removeEventListener('hashchange', update)
+    window.addEventListener('popstate', update)
+    return () => window.removeEventListener('popstate', update)
   }, [])
 
   const open = React.useCallback((app: string | null, beside: string | null = null) => {
     const now = readPlace()
     if (app === now.app && beside === now.beside) return // Another step would make Back do nothing.
-    // Not `location.hash = …`: on older servers the admin page would then build
-    // the panel anew, and every running app would start over.
     window.history.pushState(window.history.state, '', hrefFor(app, beside))
     setPlace({ app, beside })
   }, [])

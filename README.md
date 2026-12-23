@@ -43,9 +43,9 @@ Enable **Embedded Webapp Proxy** under **Plugin Config** in the SignalK admin UI
 
 - **Found on this device** lists apps that run on the same device as SignalK, such as Node-RED or Grafana. Tap **Add**.
 - **Signal K webapps** lists the other webapps of your server, such as Freeboard-SK. They open directly, without going through the proxy.
-- For anything else, type the **address** you would use in a browser, for example `192.168.1.10:3000`. The plugin finds out by itself whether the app needs `https`, whether it uses its own certificate, and what it is called.
+- For anything else, type the **address** you would use in a browser, for example `192.168.1.10:3000`. The plugin finds out by itself whether the app needs `https`, whether it uses its own certificate, and what it is called. You can also paste the address of any page of the app, such as a Grafana dashboard. The app then opens with that page.
 
-On your own network, a certificate that cannot be verified is accepted, because apps there usually make their own. For an address on the internet you are asked to decide.
+On your own network, a certificate that cannot be verified is accepted, because apps there usually make their own. For an address on the internet you are asked whether to trust it.
 
 If nothing answers at the address, you are told why and can add the app anyway. Apps can be renamed, put in another order and removed at any time. Every change is saved right away.
 
@@ -56,7 +56,8 @@ The plugin fills these in for you. You find them under **Change** > **More setti
 | Setting | In the file | Description | Default |
 | --- | --- | --- | --- |
 | **Name** | `name` | Shown in the list of apps. | |
-| **Address** | `url` | `http://` or `https://` address with an optional port and path. A path alone, such as `/@signalk/freeboard-sk/`, opens a webapp of this SignalK server directly. | |
+| **Address** | `url` | `http://` or `https://` address with an optional port and path. With a path, only what is below it can be used, so leave it out unless you need it, and use `startPage` for the page to open. A path alone, such as `/@signalk/freeboard-sk/`, opens a webapp of this SignalK server directly. | |
+| | `startPage` | Page of the app to open first, relative to `url`, for example `d/abc/engine?kiosk`. On screen, it is part of the address. | the app's own start page |
 | **Name in links** | `appPath` | Makes the app available at `/plugins/signalk-embedded-webapp-proxy/proxy/<name>/`, even when the order of the apps changes. Letters, digits and hyphens, starting with a letter. Upper and lower case are the same. | position in the list |
 | **Trust the app's own certificate** | `allowSelfSigned` | Accept a certificate that cannot be verified. | `false` |
 | **Adjust the app's links** | `rewritePaths` | Send the app's absolute addresses (e.g. `/api/auth`) through the proxy. Needed for apps like Portainer or Grafana unless they are configured for the address of this plugin. | `false` |
@@ -97,7 +98,7 @@ The list shows for each app whether it is ready. If it is not, it says why, for 
 
 While an app is open, a bar above it lets you:
 
-- **Switch to another app.** The last three apps keep running in the background, so switching back is instant and nothing you typed is lost.
+- **Switch to another app.** The three apps you used last keep running, so switching back to them is instant and nothing you typed is lost.
 - **Go back to the list** with **Apps**, or with the browser's Back button.
 - **Show two apps side by side**, for example a camera next to the chart. Drag the divider to give one of them more room. Tapping another app replaces the first one. On an upright screen the apps are above each other; phones show one app at a time.
 - **Use the full screen.** The bar is then hidden; tap the small handle at the top of the screen to get it back.
@@ -105,7 +106,7 @@ While an app is open, a bar above it lets you:
 
 **Night colours** follow Signal K: they turn on when `environment.mode` is `night`. You can also switch them yourself, in the list of apps or in the **⋮** menu. They apply to the panel, not to the apps in it.
 
-If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it.
+If only one app is configured, it opens right away. The address in the browser always points to the open app, so you can bookmark it. When you leave the panel for another page of the admin UI and return, it shows that app again.
 
 If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers. Only where opening the page a second time could do harm, for example in the middle of a login, it says that the app is ready and leaves the rest to you.
 

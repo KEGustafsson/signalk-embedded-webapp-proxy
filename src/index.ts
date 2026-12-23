@@ -17,6 +17,7 @@ import {
   unusablePageAnswer,
 } from './error-page'
 import { fetchIcon, findApps, inspectAddress, type AppIcon } from './inspect'
+import { splitAddress } from './shared/address'
 import { MAX_APPS, type InspectResult } from './shared/setup'
 import {
   classifyError,
@@ -54,6 +55,7 @@ interface AppConfig {
   timeout: number // proxy connection timeout in ms; 0 means no timeout
   appPath: string // custom proxy path identifier; empty means index-only
   rewritePaths: boolean // inject script to rewrite absolute API paths through the proxy
+  startPage: string // page of the app to open first, relative to its address; else empty
   localPath: string // path of a webapp of this Signal K server, opened without the proxy; else empty
   icon: string // path of an icon on this Signal K server; empty means the app's own icon
 }
@@ -585,7 +587,11 @@ const unsentRequests = new WeakSet<IncomingMessage>()
 function watchForTimeouts(proxyReq: ClientRequest, req: IncomingMessage): void {
   proxyReq.once('timeout', () => timedOutRequests.add(req))
   const socket = proxyReq.socket
-  if (!socket?.connecting) return
+  if (!socket?.connecting) {
+    // Without a network, the attempt to connect fails before anybody can see it.
+    if (socket?.destroyed) unsentRequests.add(req)
+    return
+  }
   const timer = setTimeout(() => {
     timedOutRequests.add(req)
     proxyReq.destroy(new Error(`no connection after ${String(CONNECT_TIMEOUT_MS / 1000)} s`))
@@ -617,7 +623,9 @@ function skipRepeats(log: (message: string) => void): (message: string) => void 
  * of the settings, both can belong to another app.
  */
 function appIdentity(appConfig: AppConfig): string {
-  const address = appConfig.localPath || buildTarget(appConfig)
+  const { startPage } = appConfig
+  const address =
+    appConfig.localPath || `${buildTarget(appConfig)}${startPage ? `/${startPage}` : ''}`
   return createHash('sha256').update(address).digest('hex').slice(0, 12)
 }
 
@@ -639,9 +647,19 @@ function readLocalPath(raw: string): string | null {
   if (!raw.startsWith('/') || !URL.canParse(raw, 'http://localhost')) return null
   const url = new URL(raw, 'http://localhost')
   if (url.origin !== 'http://localhost') return null
-  // The server does not tell capital letters apart in its addresses.
-  if (`${url.pathname}/`.toLowerCase().startsWith(`${PLUGIN_PATH_PREFIX}/`)) return null
+  // Dots are gone now, so that `/.//host/` has become `//host/`.
+  if (url.pathname.startsWith('//')) return null
+  // The server has plugins at two places, and does not tell capital letters apart.
+  const path = `${url.pathname}/`.toLowerCase().replace(/^\/skserver\//, '/')
+  if (path.startsWith(`${PLUGIN_PATH_PREFIX}/`)) return null
   return `${url.pathname}${url.search}${url.hash}`
+}
+
+/** Normalise the page of an app to open first. It cannot lead out of the app. */
+function readStartPage(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const address = `http://localhost/${raw.trim().replace(/^[\\/]+/, '')}`
+  return URL.canParse(address) ? (splitAddress(address).startPage ?? '') : ''
 }
 
 /** The settings of a webapp of this Signal K server, from its path. */
@@ -743,6 +761,7 @@ function parseAppConfig(raw: Record<string, unknown>, index: number): AppConfig 
     timeout,
     appPath,
     rewritePaths,
+    startPage: localPath ? '' : readStartPage(raw['startPage']),
     localPath,
     icon: (typeof raw['icon'] === 'string' && readLocalPath(raw['icon'])) || '',
   }
@@ -825,8 +844,8 @@ function resolveAppIndex(appId: string, apps: (AppConfig | null)[]): number {
 function statusTarget(app: AppConfig): StatusTarget {
   return {
     id: appIdentity(app),
-    // Exactly one slash at the end, like the address the panel opens.
-    url: `${buildTarget(app).replace(/\/+$/, '')}/`,
+    // The page that the panel opens. Exactly one slash after the address.
+    url: `${buildTarget(app).replace(/\/+$/, '')}/${app.startPage}`,
     allowSelfSigned: app.allowSelfSigned,
     isLocal: app.localPath !== '',
   }
@@ -1383,7 +1402,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
   function readIcon(appConfig: AppConfig): Promise<AppIcon | null> {
     const cached = icons.get(appConfig)
     if (cached && cached.until > Date.now()) return cached.icon
-    const icon = fetchIcon(`${buildTarget(appConfig)}/`, appConfig.allowSelfSigned)
+    const icon = fetchIcon(statusTarget(appConfig).url, appConfig.allowSelfSigned)
     const entry = { until: Date.now() + ICON_CACHE_MS, icon }
     icons.set(appConfig, entry)
     void icon.then((found) => {
@@ -1449,6 +1468,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         // later apps retain their numeric index (see parseConfig).
         if (!appConfig || appConfig.localPath) return null
         const proxyPathPrefix = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${appConfig.appPath || String(appIndex)}`
+        const startPages = ['', appConfig.startPage.replace(/#.*$/, '')].map(
+          (page) => `${proxyPathPrefix}/${page}`,
+        )
         // Compute the rewrite script once per app — its inputs are static for
         // the life of the plugin instance, so re-building it on every HTML
         // response is wasted work.
@@ -1601,8 +1623,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   ...unreachableAnswer(appConfig.name, appId, reason),
                   // Other pages may have done already what their address asks for.
                   opensItself:
-                    unsentRequests.has(req) ||
-                    (req as Request).originalUrl === `${proxyPathPrefix}/`,
+                    unsentRequests.has(req) || startPages.includes((req as Request).originalUrl),
                 })
               },
             },
@@ -1770,11 +1791,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
 
       // Work out the settings of the app at an address a person typed.
       router.post('/inspect', (req: Request, res: Response): void => {
-        const typed = (req.body as { address?: unknown } | undefined)?.address
+        const { address: typed, trust } = (req.body ?? {}) as { address?: unknown; trust?: unknown }
         const address = typeof typed === 'string' && typed.length <= 2048 ? typed.trim() : ''
         const result = address.startsWith('/')
           ? Promise.resolve(inspectLocalPath(address))
-          : inspectAddress(address, isValidHost)
+          : inspectAddress(address, isValidHost, { trust: trust === true })
         void result.then((answer) => res.json(answer))
       })
 
@@ -1782,7 +1803,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       router.post('/find', (req: Request, res: Response): void => {
         const ownPort = req.socket.localPort
         void findApps(new Set(ownPort === undefined ? [] : [ownPort]), (address) =>
-          inspectAddress(address, isValidHost, FIND_TIMEOUT_MS),
+          inspectAddress(address, isValidHost, { timeoutMs: FIND_TIMEOUT_MS }),
         ).then((apps) => res.json(apps))
       })
 
@@ -1806,7 +1827,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         }
         const path = appConfig.appPath || String(index)
         res.writeHead(302, {
-          Location: appConfig.localPath || `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${path}/`,
+          Location:
+            appConfig.localPath ||
+            `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${path}/${appConfig.startPage}`,
           'Cache-Control': 'no-store',
         })
         res.end()
@@ -1911,6 +1934,12 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                   description:
                     'Inject a script into HTML responses that rewrites absolute API paths (e.g. /api/auth) so they route through the proxy. Enable this for SPAs like Portainer or Grafana whose frontend uses absolute paths — eliminates the need for --base-url on the target container.',
                   default: false,
+                },
+                startPage: {
+                  type: 'string' as const,
+                  title: 'Start page',
+                  description:
+                    'Page of the application to open first, relative to its URL — e.g. d/abc/engine?kiosk for a Grafana dashboard. Leave empty for its usual start page.',
                 },
                 icon: {
                   type: 'string' as const,
