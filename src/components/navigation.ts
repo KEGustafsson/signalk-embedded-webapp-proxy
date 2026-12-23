@@ -65,6 +65,8 @@ export interface Navigation extends Place {
   open: (app: string | null, beside?: string | null) => void
   /** Show one app or the list, without adding a step for the Back button. */
   replace: (app: string | null) => void
+  /** The app of a link is the one that was meant. From here on, only its name counts. */
+  confirm: () => void
 }
 
 export function useNavigation(): Navigation {
@@ -89,10 +91,11 @@ export function useNavigation(): Navigation {
     setPlace({ app, beside: null })
   }, [])
 
-  React.useEffect(() => {
-    // Not for bookmarks: those are for the name.
-    if (meant !== null) replace(readPlace().app)
-  }, [meant, replace])
+  const confirm = React.useCallback(() => {
+    // Not earlier: after a reload, the link has to be checked again. And not
+    // later: bookmarks are for the name.
+    if (read(MEANT) !== null) replace(readPlace().app)
+  }, [replace])
 
-  return { ...place, meant, open, replace }
+  return { ...place, meant, open, replace, confirm }
 }

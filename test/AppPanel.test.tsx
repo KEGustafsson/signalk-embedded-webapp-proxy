@@ -652,8 +652,14 @@ describe('the page address', () => {
     expect(window.location.href).toBe(`http://localhost${addressOf('grafana')}`)
     cleanup()
 
-    // In the meantime, the name has been given to another app.
+    // In the meantime, the name has been given to another app. As long as that is
+    // not known, the link stays as it is: the user may load the page again.
     goTo(addressOf('grafana&appId=old'))
+    appsAnswer = () => Promise.reject(new Error('offline'))
+    render(<AppPanel />)
+    await settle()
+    expect(window.location.href).toBe(`http://localhost${addressOf('grafana&appId=old')}`)
+    cleanup()
     await renderPanel()
     expect(document.querySelector('iframe')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('The app was closed because it was')

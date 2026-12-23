@@ -158,6 +158,8 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // "Try again" opens the page whether the app is back or not, so it only asks for
 // the app at this address (HEAD), which takes no time.
 //
+// The app gets none of these requests: the plugin answers them (see APP_HEADER).
+//
 // After a form could not be sent, "Try again" leads to the start page of the
 // app, because loading this page again would send the form once more.
 //
@@ -181,7 +183,7 @@ function paint(){body.classList.toggle('night',night())}
 paint();setInterval(paint,1000);
 function check(clicked){
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000);
-return fetch(location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
+return fetch(start||location.href,{method:clicked?'HEAD':'GET',cache:'no-store',redirect:'manual',signal:abort.signal,headers:{'${APP_HEADER}':app}}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
 if(over)return;
 var login=r.status===401||r.status===403;

@@ -187,6 +187,10 @@ describe('routes', () => {
       const open = (id: string): Promise<globalThis.Response> =>
         fetch(`${base}${PLUGIN}/open/${id}/0`, { redirect: 'manual' })
       expect((await open(id)).headers.get('location')).toBe('/@signalk/freeboard-sk/')
+      expect((await open(id)).headers.get('set-cookie')).toBeNull()
+      // Nor does it get requests of pages that belong to the app before it.
+      const old = { redirect: 'manual' as const, headers: { cookie: 'ewp-app=old' } }
+      expect((await fetch(`${base}${PLUGIN}/proxy/0/`, old)).status).toBe(409)
       expect((await open('old-id')).status).toBe(409)
     })
 

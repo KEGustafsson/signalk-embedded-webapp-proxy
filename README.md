@@ -110,7 +110,7 @@ If only one app is configured, it opens right away. The address in the browser a
 
 If an app cannot be reached, a page explains the problem and what to do about it. Leave the page open: the app appears by itself as soon as it answers. Only where opening the page a second time could do harm, for example in the middle of a login, it says that the app is ready and leaves the rest to you.
 
-When the settings are changed on another device, the panel shows the new list within a minute, and closes apps that were removed or replaced. It does not open a replacement by itself.
+When the settings are changed on another device, the panel shows the new list within a minute, and closes apps that were removed or replaced. It does not open a replacement by itself, and pages of the old app that are still open cannot reach the new one.
 
 ## Proxy URL structure
 

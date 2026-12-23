@@ -53,7 +53,7 @@ const AppPanel: React.FC = () => {
   const chooser = React.useRef<HTMLHeadingElement>(null)
   const [share, setShare] = React.useState(readShare)
   const [dragging, setDragging] = React.useState(false)
-  const { app: currentKey, beside: besideKey, meant, open, replace } = useNavigation()
+  const { app: currentKey, beside: besideKey, meant, open, replace, confirm } = useNavigation()
   const { night, toggleNight } = useNight()
   const hasRoomForTwo = useMedia('(min-width: 700px)')
   const stacked = useMedia('(orientation: portrait)')
@@ -81,6 +81,10 @@ const AppPanel: React.FC = () => {
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
   const second = useOpenApp(apps, besideKey, state === 'ready', null)
   const beside = (hasRoomForTwo && second.app !== current && second.app) || null
+
+  React.useEffect(() => {
+    if (current) confirm()
+  }, [current, confirm])
 
   React.useEffect(() => {
     if (gone) {
