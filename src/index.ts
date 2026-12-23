@@ -305,7 +305,10 @@ function rewriteSetCookie(
           out.push(`Path=${value}`)
           continue
         }
-        const suffix = computeProxiedSuffix(value, appBasePath)
+        // A path above the one of the app is meant for the whole app.
+        const appStart = `${appBasePath.replace(/\/$/, '')}/`
+        const isAbove = appStart.startsWith(`${value.replace(/\/$/, '')}/`)
+        const suffix = isAbove ? '/' : computeProxiedSuffix(value, appBasePath)
         out.push(`Path=${proxyPathPrefix}${suffix}`)
         continue
       }
@@ -1673,8 +1676,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 // asks about its app, so its place is bound to that server. This
                 // replaces no binding: a request with another one does not get
                 // here. Browsers send it even when another site leads here,
-                // except with a form.
-                if (proxyRes.headers[PAGE_MARK] && (req.method === 'GET' || isFromHere(req))) {
+                // except with a form. And if the page has taken so long that
+                // its place belongs to another app now, it is not bound.
+                if (
+                  proxyRes.headers[PAGE_MARK] &&
+                  proxies[appIndex]?.appId === appId &&
+                  (req.method === 'GET' || isFromHere(req))
+                ) {
                   proxyRes.headers['set-cookie'] = [
                     ...(proxyRes.headers['set-cookie'] ?? []),
                     ...placesOf(firstHeaderValue((req as Request).params['appId']), appConfig).map(
