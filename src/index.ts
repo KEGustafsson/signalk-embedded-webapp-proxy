@@ -9,7 +9,7 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   CHANGED_ANSWER,
   changedAnswer,
-  isForeignCheck,
+  limitCheckAnswer,
   CHECK_PATH,
   NOT_STARTED_ANSWER,
   readCheck,
@@ -504,17 +504,6 @@ function placesOf(written: string, appConfig: AppConfig | null | undefined): str
   return name && name !== place ? [place, name] : [place]
 }
 
-/** What an error page needs of an answer to its check: whether to log in, and the text. */
-const CHECK_HEADERS = new Set([
-  'content-type',
-  'content-length',
-  'content-encoding',
-  'transfer-encoding',
-  'cache-control',
-  'location',
-  'www-authenticate',
-])
-
 /** Whether a page is opened from Signal K or by the user, and not from another site. */
 function isFromHere(req: IncomingMessage): boolean {
   const site = req.headers['sec-fetch-site']
@@ -522,7 +511,7 @@ function isFromHere(req: IncomingMessage): boolean {
   // On a local network without https, browsers leave it out.
   // Each web server in front can add the host that it was asked for.
   const forwarded = String(req.headers['x-forwarded-host'] ?? '').split(',')
-  const hosts = [req.headers.host, ...forwarded.map((host) => host.trim())]
+  const hosts = [req.headers.host, ...forwarded.map((host) => host.trim())].filter(Boolean)
   try {
     return hosts.includes(new URL(req.headers.referer ?? '').host)
   } catch {
@@ -1641,13 +1630,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
                 rewriteOriginHeader(proxyReq, req, targetOrigin)
               },
               proxyRes(proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse): void {
-                // Nobody has asked for this one, and it may be another app that
-                // answers now. It must not change anything in the browser.
-                if (isForeignCheck(req)) {
-                  for (const name of Object.keys(proxyRes.headers)) {
-                    if (!CHECK_HEADERS.has(name)) delete proxyRes.headers[name]
-                  }
-                }
+                limitCheckAnswer(req, proxyRes.headers)
                 const ct = String(proxyRes.headers['content-type'] ?? '')
 
                 if (enableRewrite) {

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'crypto'
-import type { IncomingMessage, ServerResponse } from 'http'
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'http'
 import { FAILURE_TEXT, type FailureReason } from './shared/failure'
 
 /**
@@ -72,15 +72,45 @@ export function readCheck(req: RoutedRequest): Check | undefined {
   }
 }
 
-/** Whether an app gets a check of another server, for which this is just a request. */
-export function isForeignCheck(req: RoutedRequest): boolean {
-  const path = (req.originalUrl ?? '').split('?', 1)[0]!
-  return req.method === 'GET' && path.endsWith(`/${CHECK_PATH}`)
+/** Marks an answer of the plugin to a check. */
+const CHECK_ANSWER = 'x-ewp-check'
+
+/** What a page needs of the answer to its check: whether to log in, and the text. */
+const CHECK_HEADERS = [
+  CHECK_ANSWER,
+  'content-type',
+  'content-length',
+  'content-encoding',
+  'transfer-encoding',
+  'cache-control',
+  'location',
+]
+
+/**
+ * An app can get the check of another server, for which this is just a request.
+ * Nobody has asked for the answer, and it may be another app that gives it now.
+ * So it must not change anything in the browser, nor make it ask for a password
+ * before the user has clicked. Only Signal K may renew its login, as it does
+ * with any answer.
+ */
+export function limitCheckAnswer(req: RoutedRequest, headers: IncomingHttpHeaders): void {
+  const [path, query] = (req.originalUrl ?? '').split('?', 2)
+  if (req.method !== 'GET' || !path?.endsWith(`/${CHECK_PATH}`)) return
+  const needed = new Set(CHECK_HEADERS)
+  if (headers[CHECK_ANSWER]) needed.add('set-cookie')
+  if (new URLSearchParams(query).has('again')) needed.add('www-authenticate')
+  for (const name of Object.keys(headers)) {
+    if (!needed.has(name)) delete headers[name]
+  }
 }
 
 /** The app is back, or, after "Try again", still the same. */
 export function sendReady(req: IncomingMessage, res: ServerResponse): void {
-  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+  res.writeHead(200, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    [CHECK_ANSWER]: '1',
+  })
   res.end(JSON.stringify({ ready: true, proof: locate(req)?.proof }))
 }
 
@@ -257,9 +287,11 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // app, because loading this page again would send the form once more.
 //
 // Only an answer of the plugin that made the page (proof) lets something happen
-// by itself, or stops the checks. Others come from Signal K, when the login has expired, from a web
-// server in front of it, or from another app that is at the address now. A
-// redirect often leads to a login page, which only the browser itself can open.
+// by itself, or stops the checks. Others come from Signal K, when the login has
+// expired, from a web server in front of it, or from another app that is at the
+// address now. A redirect often leads to a login page, which only the browser
+// itself can open. The user can open whatever answers: most apps have no page at
+// the address of the check, but that says nothing about their other pages.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
@@ -273,7 +305,7 @@ function say(text){if(state.textContent!==text)state.textContent=text}
 function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
 function read(r,clicked){
 if(r.type==='opaqueredirect'||r.status===401||r.status===403)return{};
-return r.json().catch(function(){if(clicked&&r.ok)return{};throw 0})}
+return r.json().catch(function(){if(clicked&&r.status<500)return{};throw 0})}
 function check(clicked){
 if(!address){go();return Promise.resolve()}
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
@@ -286,7 +318,7 @@ if(ours&&(now==='changed'||app&&now==='unknown-app')){over=true;clearInterval(ti
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(ours&&app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
-else if(clicked){if(now||r.ok||login||r.type==='opaqueredirect')go();else throw 0}
+else if(clicked){if(now||r.status<500)go();else throw 0}
 else if(r.type==='opaqueredirect')say('You may have to log in again. Select \\u201cTry again\\u201d to go on.');
 else if(!ours)throw 0;
 else if(now===code){wait=0;say('')}
@@ -352,9 +384,14 @@ function renderPage(
 export function sendError(req: IncomingMessage, res: ServerResponse, answer: ErrorAnswer): void {
   const headers = { 'Cache-Control': 'no-store' }
   if (!isPageLoad(req)) {
-    res.writeHead(answer.status, { ...headers, 'Content-Type': 'application/json' })
     const place = locate(req)
-    const proof = place?.rest === `/${CHECK_PATH}` ? { proof: place.proof } : {}
+    const isCheck = place?.rest === `/${CHECK_PATH}`
+    const proof = isCheck ? { proof: place.proof } : {}
+    res.writeHead(answer.status, {
+      ...headers,
+      'Content-Type': 'application/json',
+      ...(isCheck ? { [CHECK_ANSWER]: '1' } : {}),
+    })
     res.end(JSON.stringify({ error: answer.error, reason: answer.code, ...proof }))
     return
   }

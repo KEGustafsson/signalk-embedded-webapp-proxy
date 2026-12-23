@@ -1184,6 +1184,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         await answered
         // The app itself must never get it.
         expect(proxy).not.toHaveBeenCalled()
+        // So that a server in between recognises it.
+        expect((res.writeHead as jest.Mock).mock.calls[0]![1]).toHaveProperty('x-ewp-check', '1')
         return res
       }
 
@@ -1322,11 +1324,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           [undefined, 'http://boat:3001/admin/', false],
           [undefined, 'http://other/?http://boat:3000/', false],
           [undefined, 'http://', false],
+          [undefined, 'file:///boat.html', false],
           [undefined, undefined, false],
         ])('only when Signal K or the user leads there (%s, %s)', (site, referer, isBound) => {
           const headers = {
             host: 'boat:3000',
-            'x-forwarded-host': 'boat.local, outer:3000',
+            'x-forwarded-host': 'boat.local,, outer:3000',
             'sec-fetch-site': site,
             referer,
           }
@@ -1527,25 +1530,34 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         })
 
         it.each([
-          ['GET', '/plugins/x/proxy/0/__ewp-check__?at=1', false],
+          ['GET', '/plugins/x/proxy/0/__ewp-check__?at=1', {}, []],
+          // Only a click can lead to a question for a password.
+          ['GET', '/plugins/x/proxy/0/__ewp-check__?at=1&again', {}, ['www-authenticate']],
+          // Signal K renews its login with any answer.
+          ['GET', '/plugins/x/proxy/0/__ewp-check__?at=1', { 'x-ewp-check': '1' }, ['set-cookie']],
           // The user has accepted another app there. That server has to remember it.
-          ['POST', '/plugins/x/proxy/0/__ewp-check__?at=1', true],
-          ['GET', '/login?next=/__ewp-check__', true],
-        ])('and lets the answer to a check change nothing (%s %s)', (method, url, isPassedOn) => {
+          ['POST', '/plugins/x/proxy/0/__ewp-check__?at=1', {}, null],
+          ['GET', '/login?next=/__ewp-check__', {}, null],
+        ])('and limits the answer to a check (%s %s %j)', (method, url, mark, passedOn) => {
           const { on } = mockCreateProxyMiddleware.mock.calls[0]![0] as {
             on: { proxyRes: (...args: unknown[]) => void }
           }
-          const needed = { 'content-type': 'application/json', location: 'http://sso/' }
-          const others = { 'set-cookie': ['session=other'], 'clear-site-data': '"*"' }
+          const needed = { 'content-type': 'application/json', location: 'http://sso/', ...mark }
+          const others = {
+            'set-cookie': ['session=other'],
+            'clear-site-data': '"*"',
+            'www-authenticate': 'Basic',
+          }
           const answer = Object.assign(new EventEmitter(), {
             headers: { ...needed, ...others } as Record<string, unknown>,
             pipe: jest.fn(),
           })
           const req = { method, originalUrl: `${PATH}grafana${url}`, headers: {} }
           on.proxyRes(answer, req, { setHeader: jest.fn(), writeHead: jest.fn(), on: jest.fn() })
-          expect(Object.keys(answer.headers)).toEqual(
-            Object.keys(isPassedOn ? { ...needed, ...others } : needed),
-          )
+          expect(Object.keys(answer.headers)).toEqual([
+            ...Object.keys(needed),
+            ...(passedOn ?? Object.keys(others)),
+          ])
         })
 
         it('without getting in the way of another Signal K server', () => {
