@@ -1,7 +1,7 @@
 import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
-import { appKey, appRef, SETTINGS_HREF, type AppInfo } from './api'
+import { appIdentity, appKey, appRef, SETTINGS_HREF, type AppInfo } from './api'
 import { useApps, useOpenApp } from './apps'
 import { ClosedMessage, Home } from './Home'
 import { Icon } from './icons'
@@ -41,7 +41,8 @@ const AppPanel: React.FC = () => {
 
   React.useEffect(() => {
     if (state !== 'ready' || readApp() !== null) return
-    const first = apps.length === 1 ? apps[0] : apps.find((app) => appRef(app) === readFirstApp())
+    const first =
+      apps.length === 1 ? apps[0] : apps.find((app) => appIdentity(app) === readFirstApp())
     if (first) replace(appKey(first))
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
@@ -92,7 +93,7 @@ const AppPanel: React.FC = () => {
   }
 
   const toggleOpensFirst = (app: AppInfo): void => {
-    const next = firstApp === appRef(app) ? null : appRef(app)
+    const next = firstApp === appIdentity(app) ? null : appIdentity(app)
     setFirstApp(next)
     saveFirstApp(next)
   }
@@ -170,7 +171,7 @@ const AppPanel: React.FC = () => {
           apps={apps}
           current={current}
           fullScreen={fullScreen.active}
-          opensFirst={firstApp === appRef(current)}
+          opensFirst={firstApp === appIdentity(current)}
           onHome={() => open(null)}
           onOpen={(key) => {
             open(key)

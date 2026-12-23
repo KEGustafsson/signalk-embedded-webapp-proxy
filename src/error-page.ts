@@ -127,6 +127,8 @@ ul{margin:0 0 24px;padding-left:20px}
 li{margin-bottom:8px}
 button{font:inherit;font-weight:600;min-height:44px;padding:0 20px;border:0;border-radius:8px;
 background:#0b4fae;color:#fff;cursor:pointer}
+.changed p,.changed ul,.changed button{display:none}
+.changed #state{margin-left:0}
 button:focus-visible{outline:3px solid #7fb2ff;outline-offset:2px}
 #state{display:inline-block;margin-left:12px;color:#51606f}
 @media (prefers-color-scheme:dark){body{background:#11181f;color:#e6edf3}
@@ -153,7 +155,8 @@ if(app)headers['${APP_HEADER}']=app;
 fetch(location.href,{cache:'no-store',redirect:'manual',signal:abort.signal,headers:headers}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
 if(app&&now==='not-started')return;
-if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);state.textContent='The settings of this app were changed.'}
+if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);body.classList.add('changed');
+state.textContent='The settings of this app were changed. Open it again from the list of apps.'}
 else if(now!==code)location.reload();
 }).catch(function(){}).then(function(){clearTimeout(limit);running=false});
 }

@@ -32,6 +32,11 @@ export function appRef(app: AppInfo): string {
   return `${appKey(app)} ${app.id}`
 }
 
+/** Finds an app again wherever it is in the list, but not another one in its place. */
+export function appIdentity(app: AppInfo): string {
+  return `${app.appPath ?? ''} ${app.id}`
+}
+
 export function appUrl(app: AppInfo): string {
   return `${PLUGIN_PATH}/proxy/${app.appPath ?? String(app.index)}/`
 }

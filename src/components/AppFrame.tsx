@@ -28,7 +28,7 @@ export const AppFrame: React.FC<AppFrameProps> = ({ app, visible, frameRef }) =>
         // allow-same-origin lets cookie/session auth work in proxied apps (e.g. Portainer).
         // Trade-off: proxied content runs at the SignalK admin origin. Only proxy trusted apps.
         // Without allow-modals, confirm() silently answers "no", so "Delete" buttons do nothing.
-        sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups"
         allow="fullscreen; clipboard-read; clipboard-write"
         referrerPolicy="no-referrer"
       />
