@@ -73,21 +73,45 @@ export function readCheck(req: RoutedRequest): Check | undefined {
 }
 
 /**
- * Whether this is the check of a page that another server has made. It is just a
- * request for an app here, and only the user may make the browser ask for a
- * password with it (again).
+ * Says through which apps a page is requested, by their ids. An app can be another
+ * Signal K server with this plugin. Its error pages repeat this in their checks,
+ * so that each server in between can tell whether the app is still the same.
  */
-export function readForeignCheck(req: RoutedRequest): { again: boolean } | undefined {
-  const [path, query] = (req.originalUrl ?? '').split('?', 2)
-  if (!path?.endsWith(`/${CHECK_PATH}`)) return undefined
-  return { again: new URLSearchParams(query).has('again') }
+export const VIA_HEADER = 'x-ewp-via'
+const VIA_PATTERN = /^[0-9a-f]{12}(\.[0-9a-f]{12}){0,8}$/
+
+/** The way that a request has come, or none if it is not one of this plugin. */
+function wayOf(value: unknown): string[] {
+  return typeof value === 'string' && VIA_PATTERN.test(value) ? value.split('.') : []
 }
 
-/**
- * Marks an error page. A server in between then remembers which app the page came
- * from, so that its checks cannot get to another one.
- */
-export const PAGE_MARK = 'x-ewp-page'
+/** The check of a page that another server has made. Here it is just a request for an app. */
+interface ForeignCheck {
+  /** The user has clicked. Only then may the browser ask for a password. */
+  again: boolean
+  /** Whether the page came from this app. */
+  isFor: (appId: string) => boolean
+}
+
+export function readForeignCheck(req: RoutedRequest): ForeignCheck | undefined {
+  const [path, query] = (req.originalUrl ?? '').split('?', 2)
+  if (!path?.endsWith(`/${CHECK_PATH}`)) return undefined
+  const values = new URLSearchParams(query)
+  return {
+    again: values.has('again'),
+    isFor: (appId) => {
+      const here = [...wayOf(req.headers?.[VIA_HEADER]), appId]
+      const way = wayOf(values.get('via'))
+      return here.every((id, index) => id === way[index])
+    },
+  }
+}
+
+/** What to tell the app that gets this request, if it may answer with an error page. */
+export function wayTo(appId: string, req: RoutedRequest): string | undefined {
+  if (!isPageLoad(req) && !readForeignCheck(req)) return undefined
+  return [...wayOf(req.headers[VIA_HEADER]), appId].join('.')
+}
 
 /** The app is back, or, after "Try again", still the same. */
 export function sendReady(req: IncomingMessage, res: ServerResponse): void {
@@ -108,11 +132,6 @@ export interface ErrorAnswer {
   button?: string
   /** The app that could not be shown, if there is one. */
   appId?: string
-  /**
-   * For the page of another server: the app that is at its address here now. The
-   * page asks the user again before it opens that one.
-   */
-  next?: string
   /**
    * Whether the page may be opened again without asking the user. Not if its
    * address may work only once and the app may have got it already, nor if it
@@ -276,14 +295,13 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // expired, from a web server in front of it, or from another app that is at the
 // address now. A redirect often leads to a login page, which only the browser
 // itself can open. The user can open whatever answers: most apps have no page at
-// the address of the check, but that says nothing about their other pages. If a
-// server in between does not know what the page belongs to (next), the page first
-// says which app would be opened. Only a click after the user could read that
-// counts, not the second half of a double click.
+// the address of the check, but that says nothing about their other pages. But a
+// server in between can say that another app is there now (changed). Then the page
+// does not open it, and goes on checking in case the address is given back.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),proof=body.getAttribute('data-proof'),running=false,over=false,opening=false,asked,askedAt,timer,late;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),proof=body.getAttribute('data-proof'),running=false,over=false,opening=false,timer,late;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
@@ -297,13 +315,11 @@ try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catc
 return matchMedia('(prefers-color-scheme:dark)').matches}
 function paint(){body.classList.toggle('night',night())}
 paint();setInterval(paint,1000);
-function question(name){return'\\u201c'+name+'\\u201d is at this address now. Select the button again to open it.'}
-function ask(name){asked=name;if(state.textContent!==question(name)){askedAt=Date.now();say(question(name))}}
 function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
 function read(r){
 if(r.type==='opaqueredirect'||r.status===401||r.status===403)return{};
 return r.json().catch(function(){if(r.status<500)return{};throw 0})}
-function check(clicked,seen){
+function check(clicked){
 if(!address){go();return Promise.resolve()}
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
 return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{method:clicked&&app&&code==='changed'?'POST':'GET',cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
@@ -311,23 +327,21 @@ r=response;return read(r)}).then(function(answer){
 if(over||opening&&!clicked)return;
 var now=answer.reason,login=r.status===401||r.status===403;
 var ours=answer.proof===proof;
-if(ours&&(now==='changed'||app&&now==='unknown-app')){over=true;clearInterval(timer);body.classList.add('changed');
+if(now==='changed'||ours&&app&&now==='unknown-app'){
+if(ours){over=true;clearInterval(timer);body.classList.add('changed')}
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(ours&&app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
-else if(clicked&&answer.next&&answer.next!==seen)ask(answer.next);
 else if(clicked){if(now||r.status<500)go();else throw 0}
 else if(r.type==='opaqueredirect')say('You may have to log in again. Select \\u201cTry again\\u201d to go on.');
-else if(!ours){if(asked&&answer.next===asked)ask(asked);else if(r.status<500)say('Select \\u201cTry again\\u201d to see whether the app is back.');else throw 0}
+else if(!ours){if(r.status<500)say('Select \\u201cTry again\\u201d to see whether the app is back.');else throw 0}
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
 else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();
 else say('')
 }).catch(function(){if(!over&&(clicked||!opening))say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
-button.addEventListener('click',function(){
-var seen=asked&&state.textContent===question(asked)&&Date.now()-askedAt>=1000?asked:undefined;
-clearTimeout(late);say('Opening\\u2026');check(true,seen)});
+button.addEventListener('click',function(){clearTimeout(late);say('Opening\\u2026');check(true)});
 if(address&&${JSON.stringify(NOT_CHECKED)}.indexOf(code)<0)timer=setInterval(function(){
 if(running||document.hidden)return;
 running=true;check(false).then(function(){running=false})},5000);
@@ -356,15 +370,14 @@ function outlook(answer: ErrorAnswer, back: string): string {
     : '<p>This page tells you as soon as it is ready.</p>'
 }
 
-function renderPage(
-  answer: ErrorAnswer,
-  place: ReturnType<typeof locate>,
-  nonce: string,
-  back: string,
-): string {
+function renderPage(req: RoutedRequest, answer: ErrorAnswer, nonce: string): string {
+  const back = wayBack(req, answer)
+  const place = locate(req)
+  const way = wayOf(req.headers[VIA_HEADER]).join('.')
+  const via = way && `&via=${way}`
   const address =
     place &&
-    `${place.start}${CHECK_PATH}?at=${place.key}&app=${encodeURIComponent(answer.appId ?? '')}`
+    `${place.start}${CHECK_PATH}?at=${place.key}&app=${encodeURIComponent(answer.appId ?? '')}${via}`
   const check = address
     ? ` data-check="${escapeHtml(address)}" data-proof="${place.proof}"${place.rest === '/' ? ' data-root' : ''}`
     : ''
@@ -387,16 +400,14 @@ export function sendError(req: IncomingMessage, res: ServerResponse, answer: Err
     res.writeHead(answer.status, { ...headers, 'Content-Type': 'application/json' })
     const place = locate(req)
     const proof = place?.rest === `/${CHECK_PATH}` ? { proof: place.proof } : {}
-    const next = answer.next === undefined ? {} : { next: answer.next }
-    res.end(JSON.stringify({ error: answer.error, reason: answer.code, ...proof, ...next }))
+    res.end(JSON.stringify({ error: answer.error, reason: answer.code, ...proof }))
     return
   }
   const nonce = randomBytes(16).toString('base64')
   res.writeHead(answer.status, {
     ...headers,
     'Content-Type': 'text/html; charset=utf-8',
-    [PAGE_MARK]: '1',
     'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
   })
-  res.end(renderPage(answer, locate(req), nonce, wayBack(req, answer)))
+  res.end(renderPage(req, answer, nonce))
 }

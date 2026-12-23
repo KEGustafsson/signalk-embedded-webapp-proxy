@@ -40,8 +40,6 @@ describe('sendError', () => {
     const { status, headers, body } = answerTo(request(PAGE))
     expect(status).toBe(502)
     expect(headers['Content-Type']).toContain('text/html')
-    // So that a server in between recognises it.
-    expect(headers['x-ewp-page']).toBe('1')
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
     expect(body).toMatch(/data-code="refused" data-app="id-1"/)
@@ -93,6 +91,21 @@ describe('sendError', () => {
     expect(page('GET', path.replace('/proxy/', '/open/id-1/'))).toContain(
       ' data-check="nas/__ewp-check__?at=',
     )
+  })
+
+  it('repeats in its checks through which apps it was requested', () => {
+    const check = (way?: string): string => {
+      const headers = { ...PAGE, ...(way === undefined ? {} : { 'x-ewp-via': way }) }
+      const originalUrl = '/plugins/x/proxy/nas/'
+      return / data-check="([^"]*)"/.exec(
+        answerTo(Object.assign(request(headers), { originalUrl })).body,
+      )![1]!
+    }
+    const [one, two] = ['0123456789ab', 'ba9876543210']
+    expect(check(`${one}.${two}`)).toMatch(new RegExp(`&#38;app=id-1&#38;via=${one}\\.${two}$`))
+    for (const way of [undefined, '', one.slice(1), `${one}.`, `${one}"><script>`]) {
+      expect(check(way)).toMatch(/&#38;app=id-1$/)
+    }
   })
 
   it('runs its own script and nothing else', () => {
@@ -216,12 +229,7 @@ describe('the script of the error page', () => {
       return Promise.resolve(answers.shift()).then((answer) => {
         if (answer instanceof Error) throw answer
         const isElsewhere = answer === 'redirect'
-        const next = /^next: (.*)/.exec(String(answer))?.[1]
-        const reason = isElsewhere
-          ? undefined
-          : next
-            ? 'changed'
-            : String(answer ?? 'ready').replace('other: ', '')
+        const reason = isElsewhere ? undefined : String(answer ?? 'ready').replace('other: ', '')
         const statuses: Record<string, number> = { ready: 200, changed: 409, 'unknown-app': 404 }
         const status = typeof answer === 'number' ? answer : reason ? (statuses[reason] ?? 502) : 0
         const read = (): Promise<unknown> =>
@@ -229,8 +237,7 @@ describe('the script of the error page', () => {
             ? Promise.reject(new SyntaxError('not JSON'))
             : Promise.resolve({
                 ...(answer ? { reason } : { ready: true }),
-                proof: /^(other|next): /.test(answer ?? '') ? undefined : 'proof',
-                next,
+                proof: answer?.startsWith('other: ') ? undefined : 'proof',
               })
         return {
           type: isElsewhere ? 'opaqueredirect' : 'basic',
@@ -391,7 +398,7 @@ describe('the script of the error page', () => {
       ['Signal K does not answer.', [502, 'other: timeout', 'other: not-started']],
       [
         'Select \u201cTry again\u201d to see whether the app is back.',
-        [200, 404, 'other: ready', 'other: changed', 'other: unknown-app'],
+        [200, 404, 'other: ready', 'other: unknown-app'],
       ],
     ] as const) {
       answers = [...unproven]
@@ -423,65 +430,22 @@ describe('the script of the error page', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  describe('names the app before it opens another one', () => {
-    const named = (name: string): string =>
-      `\u201c${name}\u201d is at this address now. Select the button again to open it.`
-    const clickAfter = async (ms: number): Promise<void> => {
-      pass(ms)
-      click()
-      await settle()
-    }
-
-    it('and opens it after another click', async () => {
-      open('refused', 'id-1')
-      answers = ['next: Pi', 'next: Pi', 'next: Pi', 'next: <b>', 'next: <b>']
-      await tick()
-      expect(state.textContent).toBe('Select \u201cTry again\u201d to see whether the app is back.')
-      await clickAfter(0)
-      expect(state.textContent).toBe(named('Pi'))
-      await tick() // does not take it away
-      expect(state.textContent).toBe(named('Pi'))
-      await clickAfter(0) // It is another one by now.
-      expect(state.textContent).toBe(named('<b>'))
-      expect(reload).not.toHaveBeenCalled()
-      await clickAfter(1000)
-      expect(reload).toHaveBeenCalledTimes(1)
-    })
-
-    it('but not after a click that came before the user could read it', async () => {
-      open('refused', 'id-1')
-      answers = Array.from({ length: 6 }, () => 'next: Pi')
-      await clickAfter(0)
-      await clickAfter(200) // a double click
-      expect(state.textContent).toBe(named('Pi'))
-      await clickAfter(1000)
-      expect(reload).toHaveBeenCalledTimes(1)
-
-      open('refused', 'id-1')
-      const [slow, arrive] = later()
-      answers = [slow, 'next: Pi', 'next: Pi']
-      click()
-      await clickAfter(5000) // while it still says "Opening"
-      await arrive('next: Pi')
-      expect(state.textContent).toBe(named('Pi'))
-      expect(reload).not.toHaveBeenCalled()
-      await clickAfter(1000)
-      expect(reload).toHaveBeenCalledTimes(1)
-    })
-
-    it('and says so again after another message', async () => {
-      open('refused', 'id-1')
-      answers = ['next: Pi', new Error('offline'), 'next: Pi', new Error('offline'), 'next: Pi']
-      await clickAfter(0)
-      await tick()
-      expect(state.textContent).toBe('Signal K does not answer.')
-      await tick()
-      expect(state.textContent).toBe(named('Pi'))
-      await tick()
-      await clickAfter(0)
-      expect(state.textContent).toBe(named('Pi'))
-      expect(reload).not.toHaveBeenCalled()
-    })
+  it('does not open another app that a server in between has at the address now', async () => {
+    open('refused', 'id-1')
+    answers = ['other: changed', 'other: changed', 'refused', null]
+    const text = 'The settings of this app were changed. Open it again from the list of apps.'
+    await tick()
+    expect(state.textContent).toBe(text)
+    click()
+    await settle()
+    expect(state.textContent).toBe(text)
+    expect(reload).not.toHaveBeenCalled()
+    // The button stays, and so do the checks: the address may be given back.
+    expect(marks).toEqual([])
+    await tick()
+    expect(state.textContent).toBe('')
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('shows another problem when there is one', async () => {
