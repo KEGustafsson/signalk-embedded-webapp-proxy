@@ -47,6 +47,8 @@ export interface Navigation {
   open: (key: string | null) => void
   /** The same, but without adding a step for the Back button. */
   replace: (key: string | null) => void
+  /** The app of a link is the one that was meant. From here on, only its name counts. */
+  confirm: () => void
 }
 
 export function useNavigation(): Navigation {
@@ -70,10 +72,11 @@ export function useNavigation(): Navigation {
     setCurrent(key)
   }, [])
 
-  React.useEffect(() => {
-    // Not for bookmarks: those are for the name.
-    if (meant !== null) replace(readApp())
-  }, [meant, replace])
+  const confirm = React.useCallback(() => {
+    // Not earlier: after a reload, the link has to be checked again. And not
+    // later: bookmarks are for the name.
+    if (read(MEANT) !== null) replace(readApp())
+  }, [replace])
 
-  return { current, meant, open, replace }
+  return { current, meant, open, replace, confirm }
 }

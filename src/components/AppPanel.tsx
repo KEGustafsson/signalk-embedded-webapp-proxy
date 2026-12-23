@@ -35,7 +35,7 @@ const AppPanel: React.FC = () => {
   const [firstApp, setFirstApp] = React.useState(readFirstApp)
   const [barShown, setBarShown] = React.useState(false)
   const [closed, setClosed] = React.useState<string | null>(null)
-  const { current: currentKey, meant, open, replace } = useNavigation()
+  const { current: currentKey, meant, open, replace, confirm } = useNavigation()
   const fullScreen = useFullScreen(root)
   const height = usePanelHeight(root, fullScreen.active)
 
@@ -58,6 +58,10 @@ const AppPanel: React.FC = () => {
   }, [apps, firstApp])
 
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
+
+  React.useEffect(() => {
+    if (current) confirm()
+  }, [current, confirm])
 
   React.useEffect(() => {
     if (!gone) return

@@ -9,6 +9,7 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   APP_HEADER,
   ERROR_HEADER,
+  isPageLoad,
   CHANGED_ANSWER,
   NOT_STARTED_ANSWER,
   sendError,
@@ -434,6 +435,33 @@ function stripInvalidHeaders(req: IncomingMessage): void {
       delete req.headers[key]
     }
   }
+}
+
+// Set when the panel opens an app: which app the pages at this address belong
+// to. The check that `/open` makes then also holds for the next request, and for
+// everything that a page sends later, when its address can have been given to
+// another app. An address that was opened without the panel has no such cookie.
+const APP_COOKIE = 'ewp-app'
+
+function appCookie(place: string, id: string): string {
+  const path = `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${place}/`
+  return `${APP_COOKIE}=${id}; Path=${path}; HttpOnly; SameSite=Lax${id ? '' : '; Max-Age=0'}`
+}
+
+/** Read which app a request is meant for. The app itself does not get this cookie. */
+function takeAppCookie(req: IncomingMessage): string | undefined {
+  let id: string | undefined
+  const others = req.headers?.cookie?.split(';').filter((pair) => {
+    const [name, value] = pair.split('=', 2)
+    if (name!.trim() !== APP_COOKIE || value === undefined) return true
+    id ??= value.trim()
+    return false
+  })
+  if (id === undefined || !others) return undefined
+  const rest = others.join(';').trim()
+  if (rest) req.headers.cookie = rest
+  else delete req.headers.cookie
+  return id
 }
 
 /** Canonicalise a hostname for comparison: trim, lowercase, and strip trailing dots. */
@@ -1005,6 +1033,8 @@ function buildRewriteScript(proxyPathPrefix: string, appBasePath: string): strin
 }
 
 interface ProxyPair {
+  /** Identity of the app (see appIdentity). */
+  appId: string
   main: RequestHandler
   // Host-only proxy for /__root__-escaped requests. Only created when the app
   // target has a non-root base path AND rewritePaths is enabled — otherwise no
@@ -1549,6 +1579,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           })
         const needsRoot = appConfig.rewritePaths && appConfig.path !== '/'
         return {
+          appId,
           main: makeProxy(buildTarget(appConfig), appConfig.rewritePaths),
           ...(needsRoot ? { root: makeProxy(buildRootTarget(appConfig), false) } : {}),
         }
@@ -1588,6 +1619,11 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           }
           const pair = handlerProxies[index]
           if (!pair) {
+            reject404()
+            return
+          }
+          const boundTo = takeAppCookie(req)
+          if (boundTo !== undefined && boundTo !== pair.appId) {
             reject404()
             return
           }
@@ -1698,8 +1734,10 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           sendError(req, res, CHANGED_ANSWER)
           return
         }
+        const at = appConfig.appPath || String(index)
         res.writeHead(302, {
-          Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${appConfig.appPath || String(index)}/`,
+          Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/`,
+          'Set-Cookie': appCookie(at, appIdentity(appConfig)),
           'Cache-Control': 'no-store',
         })
         res.end()
@@ -1728,6 +1766,13 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           const meantFor = req.headers?.[APP_HEADER.toLowerCase()]
           if (meantFor !== undefined) {
             answerCheck(req, res, idx, String(meantFor))
+            return
+          }
+          const boundTo = takeAppCookie(req)
+          if (boundTo !== undefined && boundTo !== pair.appId) {
+            // The user has been told now. If they want this app, they can have it.
+            if (isPageLoad(req)) res.setHeader('Set-Cookie', appCookie(appId, ''))
+            sendError(req, res, CHANGED_ANSWER)
             return
           }
           // Node has already answered this header. The proxy library skips its

@@ -1257,6 +1257,66 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(open(ids[2]!, '2').writeHead).toHaveBeenCalledWith(...leadsTo('2'))
       })
 
+      describe('binds what follows to the app', () => {
+        const proxies: jest.Mock[] = []
+        const visit = (cookie: string, headers = {}): { req: Request; res: Response } => {
+          const res = Object.assign(mockErrorResponse(), { setHeader: jest.fn() })
+          const req = {
+            method: 'GET',
+            params: { appId: 'grafana' },
+            url: '/api',
+            headers: { cookie, ...headers },
+          } as unknown as Request
+          registeredHandlers.get('/proxy/:appId')!(req, res, jest.fn())
+          return { req, res }
+        }
+        const asPage = { accept: 'text/html', 'sec-fetch-dest': 'iframe' }
+        const PATH = '/plugins/signalk-embedded-webapp-proxy/proxy/grafana/'
+
+        beforeEach(() => {
+          proxies.length = 0
+          mockCreateProxyMiddleware.mockImplementation(() => {
+            proxies.push(jest.fn())
+            return proxies.at(-1) as unknown as MockProxyMiddleware
+          })
+          plugin.start({ apps }, jest.fn())
+        })
+
+        it('with a cookie that the app does not get', () => {
+          const [, headers] = (open(ids[0]!, 'grafana').writeHead as jest.Mock).mock.calls[0] as [
+            number,
+            Record<string, string>,
+          ]
+          expect(headers['Set-Cookie']).toBe(
+            `ewp-app=${ids[0]}; Path=${PATH}; HttpOnly; SameSite=Lax`,
+          )
+          const { req } = visit(`a=1; ewp-app=${ids[0]}; b="x=y"; ewp-app`)
+          expect(proxies[0]).toHaveBeenCalledTimes(1)
+          expect(req.headers.cookie).toBe('a=1; b="x=y"; ewp-app')
+          expect(visit(`ewp-app=${ids[0]}`).req.headers).toEqual({})
+          expect(proxies[0]).toHaveBeenCalledTimes(2)
+        })
+
+        it('so that another app at the same address gets nothing from its pages', () => {
+          plugin.start({ apps: [{ ...apps[0], url: 'http://localhost:9000' }] }, jest.fn())
+          const { res } = visit(`ewp-app=${ids[0]}; session=secret`)
+          expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
+          expect(errorBody(res)).toMatchObject({ reason: 'changed' })
+          expect(res.setHeader).not.toHaveBeenCalled()
+          expect(proxies.at(-1)).not.toHaveBeenCalled()
+
+          // Somebody who opens a page is told once. After that, it is their decision.
+          const page = visit(`ewp-app=${ids[0]}`, asPage).res
+          expect(page.writeHead).toHaveBeenCalledWith(409, expect.anything())
+          expect(page.setHeader).toHaveBeenCalledWith(
+            'Set-Cookie',
+            `ewp-app=; Path=${PATH}; HttpOnly; SameSite=Lax; Max-Age=0`,
+          )
+          visit('session=secret', asPage)
+          expect(proxies.at(-1)).toHaveBeenCalledTimes(1)
+        })
+      })
+
       it('leads to the same app after a change of the order', () => {
         plugin.start({ apps: [apps[1], apps[0]] }, jest.fn())
         expect(open(ids[0]!, 'grafana').writeHead).toHaveBeenCalledWith(...leadsTo('grafana'))
@@ -1539,6 +1599,23 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       expect(dummyProxy.upgrade).toHaveBeenCalledWith(mockReq, mockSocket, mockHead)
       expect(mockReq.url).toBe('/api/websocket/exec')
+    })
+
+    it('connects a page only to the app it belongs to', () => {
+      const plugin = pluginFactory(appWithServer)
+      plugin.start(oneApp(), jest.fn())
+      const socket = { write: jest.fn(), end: jest.fn() }
+      const connect = (cookie: string): IncomingMessage => {
+        const url = '/plugins/signalk-embedded-webapp-proxy/proxy/0/ws'
+        const req = { url, headers: { cookie } } as unknown as IncomingMessage
+        mockServer.emit('upgrade', req, socket, Buffer.alloc(0))
+        return req
+      }
+      connect('ewp-app=another')
+      expect(dummyProxy.upgrade).not.toHaveBeenCalled()
+      expect(socket.end).toHaveBeenCalled()
+      expect(connect('a=1').headers.cookie).toBe('a=1')
+      expect(dummyProxy.upgrade).toHaveBeenCalledTimes(1)
     })
 
     it('routes upgrade to correct proxy by index', () => {
