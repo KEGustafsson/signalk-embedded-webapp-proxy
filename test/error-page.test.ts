@@ -74,6 +74,8 @@ describe('the script of the error page', () => {
   let night: boolean
   /** What the page around the error page looks like. Missing when it is opened on its own. */
   let panel: { isNight: boolean } | undefined
+  /** Classes the script has set on the page. */
+  let marks: string[]
 
   /** Runs the script like a browser would, with just enough of a page around it. */
   function open(code: string, app: string): void {
@@ -85,11 +87,15 @@ describe('the script of the error page', () => {
     state = { textContent: '' }
     stopped = false
     const button = { addEventListener: (_: string, listener: Listener) => (click = listener) }
+    marks = []
     const document = {
       hidden: false,
       body: {
         getAttribute: (name: string) => (name === 'data-code' ? code : app),
-        classList: { toggle: (_: string, on: boolean) => (night = on) },
+        classList: {
+          add: (name: string) => void marks.push(name),
+          toggle: (_: string, on: boolean) => (night = on),
+        },
       },
       getElementById: (id: string) => (id === 'retry' ? button : state),
     }
@@ -168,6 +174,8 @@ describe('the script of the error page', () => {
     expect(reload).not.toHaveBeenCalled()
     expect(requests).toHaveLength(1)
     expect(state.textContent).toContain('settings of this app were changed')
+    // Hides the advice, which is no longer true, and "Try again", which would open the other app.
+    expect(marks).toEqual(['changed'])
   })
 
   it('stays with its app while the plugin restarts', async () => {
