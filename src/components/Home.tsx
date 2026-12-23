@@ -1,6 +1,6 @@
 import React from 'react'
 import { FAILURE_TEXT } from '../shared/failure'
-import { appKey, type AppInfo, type AppStatus } from './api'
+import { appIdentity, appKey, type AppInfo, type AppStatus } from './api'
 import { AppBadge, Icon } from './icons'
 import { AppLink } from './AppLink'
 import { statusKey } from './status'
@@ -73,6 +73,8 @@ export const Home: React.FC<HomeProps> = ({
           <p>
             The app that you wanted to see first is not certain any more, because the settings were
             changed. To choose one, open it and select “Show this app first” in its ⋮ menu.
+            {new Set(apps.map(appIdentity)).size < apps.length &&
+              ' This is not possible for two entries with the same settings.'}
           </p>
           <button type="button" className="ewp-button" onClick={onForgetFirst}>
             Do not show an app first
