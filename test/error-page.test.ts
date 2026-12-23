@@ -109,7 +109,7 @@ describe('the script of the error page', () => {
   type Answer = string | number | null | Error
   /** What the checks get: a problem, a status without one, or no answer at all. */
   let answers: (Answer | Promise<Answer>)[]
-  let requests: { method: string; headers: Record<string, string> }[]
+  let requests: { url: string; method: string; headers: Record<string, string> }[]
   let reload: jest.Mock
   let state: { textContent: string }
   let page: { href: string; reload: jest.Mock }
@@ -168,10 +168,10 @@ describe('the script of the error page', () => {
       getElementById: (id: string) => (id === 'retry' ? button : state),
     }
     const fetchPage = (
-      _url: string,
+      url: string,
       init: { method: string; headers: Record<string, string> },
     ): Promise<unknown> => {
-      requests.push(init)
+      requests.push({ url, ...init })
       return Promise.resolve(answers.shift()).then((answer) => {
         if (answer instanceof Error) throw answer
         const [status, problem] =
@@ -323,6 +323,8 @@ describe('the script of the error page', () => {
     await settle()
     expect(page.href).toBe('/proxy/nas/')
     expect(reload).not.toHaveBeenCalled()
+    // The address of the form is not used for anything any more.
+    expect(requests.map(({ url }) => url)).toEqual(['/proxy/nas/', '/proxy/nas/'])
   })
 
   it('forgets an old message while an app is still starting', async () => {
