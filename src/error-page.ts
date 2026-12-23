@@ -78,7 +78,7 @@ export function readCheck(req: RoutedRequest): Check | undefined {
  * so that each server in between can tell whether the app is still the same.
  */
 export const VIA_HEADER = 'x-ewp-via'
-const VIA_PATTERN = /^[0-9a-f]{12}(\.[0-9a-f]{12}){0,8}$/
+const VIA_PATTERN = /^[0-9a-f]{12}(\.[0-9a-f]{12})*$/
 
 /** The way that a request has come, or none if it is not one of this plugin. */
 function wayOf(value: unknown): string[] {
@@ -97,6 +97,8 @@ export function readForeignCheck(req: RoutedRequest): ForeignCheck | undefined {
   const [path, query] = (req.originalUrl ?? '').split('?', 2)
   if (!path?.endsWith(`/${CHECK_PATH}`)) return undefined
   const values = new URLSearchParams(query)
+  // An app can have a page of this name for something else.
+  if (!/^[0-9a-f]{12}$/.test(values.get('at') ?? '')) return undefined
   return {
     again: values.has('again'),
     isFor: (appId) => {

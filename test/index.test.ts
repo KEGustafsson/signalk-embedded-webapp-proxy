@@ -1551,22 +1551,30 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             expect(wayFor(page)).toBe(ids[0])
             expect(wayFor({ ...page, 'x-ewp-via': OUTER })).toBe(`${OUTER}.${ids[0]}`)
             expect(wayFor({ ...page, 'x-ewp-via': '"><script>' })).toBe(ids[0])
-            expect(wayFor({}, `${PATH}grafana${INNER}/__ewp-check__?at=1`)).toBe(ids[0])
+            expect(wayFor({}, `${PATH}grafana${INNER}/__ewp-check__?at=cccccccccccc`)).toBe(ids[0])
             // It is of no use for anything else.
             expect(wayFor({ accept: '*/*' })).toBeUndefined()
           })
 
           it.each(['GET', 'POST'])('and only gets the checks of its own pages (%s)', (method) => {
-            const check = (via: string, headers = {}, url = `${INNER}/__ewp-check__`): Response => {
-              const originalUrl = `${PATH}grafana${url}?at=1&app=2${via && `&via=${via}`}`
-              return visit('session=secret', headers, { method, originalUrl }).res
-            }
+            const AT = 'at=cccccccccccc'
+            const request = (rest: string, headers = {}, cookie = 'session=secret'): Response =>
+              visit(cookie, headers, { method, originalUrl: `${PATH}grafana${rest}` }).res
+            const check = (via: string, headers = {}, cookie?: string): Response =>
+              request(`${INNER}/__ewp-check__?${AT}&app=2${via && `&via=${via}`}`, headers, cookie)
             const [mine] = ids as [string]
+            const deep = Array.from({ length: 30 }, () => OUTER).join('.')
             check(mine)
             check(`${mine}.${THIRD}`) // of a server behind it
             check(`${OUTER}.${mine}`, { 'x-ewp-via': OUTER })
-            check('', {}, '/login') // not a check
-            expect(proxies[0]).toHaveBeenCalledTimes(4)
+            check(`${deep}.${mine}`, { 'x-ewp-via': deep })
+            // The browser has opened another app here since, and that is gone again.
+            check(mine, {}, cookieFor('boat:3000').replace(/=.*/, '=other'))
+            // These are not checks.
+            request(`/login?${AT}`)
+            request('/__ewp-check__')
+            request('/__ewp-check__?at=home')
+            expect(proxies[0]).toHaveBeenCalledTimes(8)
             for (const res of [
               check(''),
               check(THIRD),
@@ -1577,12 +1585,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
               expect(res.writeHead).toHaveBeenCalledWith(409, expect.anything())
               expect(errorBody(res)).toEqual({ error: expect.any(String), reason: 'changed' })
             }
-            expect(proxies[0]).toHaveBeenCalledTimes(4)
+            expect(proxies[0]).toHaveBeenCalledTimes(8)
           })
 
           it.each([
-            [`${INNER}/__ewp-check__?at=1`, false],
-            [`${INNER}/__ewp-check__?at=1&again`, true],
+            [`${INNER}/__ewp-check__?at=cccccccccccc`, false],
+            [`${INNER}/__ewp-check__?at=cccccccccccc&again`, true],
             ['/login?next=/__ewp-check__', true],
           ])('and only the user makes the browser ask for a password (%s)', (url, isPassedOn) => {
             const headers = { 'www-authenticate': 'Basic', 'set-cookie': ['login=renewed'] }
