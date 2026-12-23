@@ -5,6 +5,7 @@ import {
   classifyError,
   createStatusChecker,
   probe,
+  shareProbes,
   type ProbeResult,
   type ProbeTarget,
 } from '../src/reachability'
@@ -134,5 +135,31 @@ describe('createStatusChecker', () => {
     await check()
     expect(probeApp).toHaveBeenCalledTimes(2)
     now.mockRestore()
+  })
+})
+
+describe('shareProbes', () => {
+  it('sends an app one request at a time, however many pages wait for it', async () => {
+    const answers: ((result: ProbeResult) => void)[] = []
+    const probeApp = jest.fn(
+      (_app: ProbeTarget): Promise<ProbeResult> => new Promise((resolve) => answers.push(resolve)),
+    )
+    const ask = shareProbes(probeApp)
+    const first = [ask(target('http://a')), ask(target('http://a'))]
+    // Neither another app nor another way to reach it.
+    void ask(target('http://b'))
+    void ask({ ...target('http://a'), allowSelfSigned: true })
+    expect(probeApp).toHaveBeenCalledTimes(3)
+    answers[0]!({ online: false, reason: 'refused' })
+    await expect(Promise.all(first)).resolves.toEqual([
+      { online: false, reason: 'refused' },
+      { online: false, reason: 'refused' },
+    ])
+
+    // The next page gets a new answer, not the old one.
+    const next = ask(target('http://a'))
+    expect(probeApp).toHaveBeenCalledTimes(4)
+    answers[3]!({ online: true })
+    await expect(next).resolves.toEqual({ online: true })
   })
 })

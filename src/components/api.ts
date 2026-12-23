@@ -34,22 +34,33 @@ export function appRef(app: AppInfo): string {
   return `${appKey(app)} ${app.id}`
 }
 
-/** For a browser that remembers an app: it can be anywhere in the list later. */
-export function appIdentity(app: AppInfo): string {
-  return `${app.appPath ?? ''} ${app.addressId} ${app.id}`
+/** What stays the same when only the way to reach an app is changed. */
+const lastingPart = (app: AppInfo): string => `${app.appPath ?? ''} ${app.addressId} `
+
+const ALONE = ' alone'
+
+/**
+ * For a browser that remembers an app: it can be anywhere in the list later.
+ * Also says whether it was the only one with its name in links and address.
+ */
+export function toRemember(apps: AppInfo[], app: AppInfo): string {
+  const similar = apps.filter((other) => lastingPart(other) === lastingPart(app))
+  return `${lastingPart(app)}${app.id}${similar.length === 1 ? ALONE : ''}`
 }
 
 /**
- * The apps that a remembered identity can mean. When the way to reach the app
- * has been changed, those are the apps with the same name in links and address.
- * If there is more than one, nobody can tell which one was meant.
+ * The apps that can be the remembered one. If there is more than one, nobody can
+ * tell which it is.
  */
-export function remembered(apps: AppInfo[], identity: string | null): AppInfo[] {
-  if (identity === null) return []
-  const same = apps.filter((app) => appIdentity(app) === identity)
-  if (same.length > 0) return same
-  const place = (text: string): string => text.slice(0, text.lastIndexOf(' '))
-  return apps.filter((app) => place(appIdentity(app)) === place(identity))
+export function remembered(apps: AppInfo[], memory: string | null): AppInfo[] {
+  if (memory === null) return []
+  const isAlone = memory.endsWith(ALONE)
+  const identity = isAlone ? memory.slice(0, -ALONE.length) : memory
+  const same = apps.filter((app) => `${lastingPart(app)}${app.id}` === identity)
+  // After a change of the way to reach it. But when there were similar ones, it
+  // can also have been removed, and one of those must not take its place.
+  if (same.length > 0 || !isAlone) return same
+  return apps.filter((app) => identity.startsWith(lastingPart(app)))
 }
 
 /** Leads to this app only, even when another one has taken its place by now. */

@@ -90,6 +90,25 @@ export function probe(
   }).catch((err: unknown) => ({ online: false, reason: classifyError(err) }))
 }
 
+/**
+ * However many pages wait for an app, it gets one request at a time from them.
+ * It may just be starting, or have too much to do already.
+ */
+export function shareProbes(
+  probeApp: (target: ProbeTarget) => Promise<ProbeResult>,
+): (target: ProbeTarget) => Promise<ProbeResult> {
+  const running = new Map<string, Promise<ProbeResult>>()
+  return (target) => {
+    const key = `${String(target.allowSelfSigned)} ${target.url}`
+    let result = running.get(key)
+    if (!result) {
+      result = probeApp(target).finally(() => running.delete(key))
+      running.set(key, result)
+    }
+    return result
+  }
+}
+
 export type StatusTarget = ProbeTarget & { id: string }
 
 export type AppStatus = { index: number; id: string } & ProbeResult
