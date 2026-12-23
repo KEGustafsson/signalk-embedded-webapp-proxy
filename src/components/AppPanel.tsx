@@ -60,8 +60,13 @@ const AppPanel: React.FC = () => {
     if (state !== 'ready' || readPlace().app !== null) return
     const chosen =
       apps.length === 1 ? apps : apps.filter((app) => appIdentity(app) === readFirstApp())
-    // Two entries that lead to the same place cannot be told apart.
     if (chosen.length === 1) replace(appKey(chosen[0]!))
+    else if (chosen.length > 1) {
+      // Two entries that lead to the same place cannot be told apart. Forget the
+      // choice, or it would move to the other one when the chosen one is removed.
+      setFirstApp(null)
+      saveFirstApp(null)
+    }
     // Only when the list has been loaded, not each time it changes.
   }, [state, replace])
 
@@ -119,6 +124,10 @@ const AppPanel: React.FC = () => {
       if (frame) frame.src = frame.getAttribute('src') ?? ''
     }
   }
+
+  // Two entries that lead to the same place cannot be told apart later.
+  const canOpenFirst = (app: AppInfo): boolean =>
+    apps.filter((other) => appIdentity(other) === appIdentity(app)).length === 1
 
   const toggleOpensFirst = (app: AppInfo): void => {
     const next = firstApp === appIdentity(app) ? null : appIdentity(app)
@@ -258,7 +267,7 @@ const AppPanel: React.FC = () => {
           onReload={() => reload(appKey(current))}
           onSetup={() => open(SETUP)}
           onToggleFullScreen={fullScreen.toggle}
-          onToggleOpensFirst={() => toggleOpensFirst(current)}
+          onToggleOpensFirst={canOpenFirst(current) ? () => toggleOpensFirst(current) : undefined}
         />
       )}
       {current && fullScreen.active && !barShown && (

@@ -146,26 +146,28 @@ body.night{color-scheme:dark;background:#0d1319;color:#c3ced9}
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,timer;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),running=false,asked=false,timer;
 // Same colours as the panel around it, or as the device when opened on its own.
 function night(){
 try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catch(e){}
 return matchMedia('(prefers-color-scheme:dark)').matches}
 body.classList.toggle('night',night());
 function check(){
-if(running||document.hidden)return;
+if(running||document.hidden&&!asked)return;
 running=true;
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},120000),headers={Accept:'text/html'};
 if(app)headers['${APP_HEADER}']=app;
 fetch(location.href,{cache:'no-store',redirect:'manual',signal:abort.signal,headers:headers}).then(function(r){
 var now=r.headers.get('${ERROR_HEADER}');
-if(app&&now==='not-started')return;
-if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);body.classList.add('changed');
+if(app&&now==='not-started'){if(asked)state.textContent='Signal K is still starting this plugin.'}
+else if(now==='changed'||app&&now==='unknown-app'){clearInterval(timer);body.classList.add('changed');
 state.textContent='The settings of this app were changed. Open it again from the list of apps.'}
-else if(now!==code)location.reload();
-}).catch(function(){}).then(function(){clearTimeout(limit);running=false});
+else if(asked||now!==code)location.reload();
+}).catch(function(){if(asked)state.textContent='Signal K does not answer.'}).then(function(){clearTimeout(limit);running=asked=false});
 }
-button.addEventListener('click',function(){state.textContent='Opening\\u2026';location.reload()});
+button.addEventListener('click',function(){state.textContent='Opening\\u2026';
+if(!app)return location.reload();
+asked=true;check()});
 if(code!=='unknown-app')timer=setInterval(check,code==='unusable-page'?30000:5000);
 })();
 `

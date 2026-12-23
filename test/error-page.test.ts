@@ -77,6 +77,8 @@ describe('the script of the error page', () => {
   /** Classes the script has set on the page. */
   let marks: string[]
 
+  const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
   /** Runs the script like a browser would, with just enough of a page around it. */
   function open(code: string, app: string): void {
     const { body } = answerTo(request(PAGE))
@@ -112,7 +114,7 @@ describe('the script of the error page', () => {
       intervalMs = ms
       tick = async () => {
         if (!stopped) check()
-        await new Promise((resolve) => setImmediate(resolve))
+        await settle()
       }
       return 1
     }
@@ -204,9 +206,49 @@ describe('the script of the error page', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('leaves the decision to the browser when the user tries again', () => {
+  it('opens the app again when the user asks for it, also if the check sees the same problem', async () => {
     open('refused', 'id-1')
+    answers = ['refused']
     click()
+    expect(state.textContent).toBe('Opening…')
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(requests[0]!.headers['X-Embedded-Webapp-Proxy-App']).toBe('id-1')
+  })
+
+  it('does not open another app when the user tries again', async () => {
+    open('refused', 'id-1')
+    answers = ['changed']
+    click()
+    await settle()
+    expect(reload).not.toHaveBeenCalled()
+    expect(state.textContent).toContain('settings of this app were changed')
+    expect(marks).toEqual(['changed'])
+  })
+
+  it.each([
+    ['not-started', 'Signal K is still starting this plugin.'],
+    [new Error('offline'), 'Signal K does not answer.'],
+  ])('says why it could not try again (%s), and goes on waiting', async (answer, text) => {
+    open('refused', 'id-1')
+    answers = [answer, 'refused', null]
+    click()
+    await settle()
+    expect(reload).not.toHaveBeenCalled()
+    expect(state.textContent).toBe(text)
+    await tick()
+    expect(reload).not.toHaveBeenCalled()
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the answer that is on its way when the user tries again', async () => {
+    open('refused', 'id-1')
+    answers = ['refused']
+    const checked = tick()
+    click()
+    await checked
+    expect(requests).toHaveLength(1)
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
