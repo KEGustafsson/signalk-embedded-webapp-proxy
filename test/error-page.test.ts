@@ -1,12 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http'
 import { runInNewContext } from 'vm'
-import {
-  ERROR_HEADER,
-  isPageLoad,
-  sendError,
-  unreachableAnswer,
-  type ErrorAnswer,
-} from '../src/error-page'
+import { isPageLoad, sendError, unreachableAnswer, type ErrorAnswer } from '../src/error-page'
 
 const request = (headers: Record<string, string>, method = 'GET'): IncomingMessage =>
   ({ method, headers }) as unknown as IncomingMessage
@@ -48,7 +42,7 @@ describe('sendError', () => {
     expect(headers['Content-Type']).toContain('text/html')
     expect(body).toContain('Grafana is not available right now')
     expect(body).toContain('no app is running at this address')
-    expect(body).toMatch(/data-code="refused" data-server="[0-9a-f]{8}" data-app="id-1"/)
+    expect(body).toMatch(/data-code="refused" data-app="id-1"/)
   })
 
   it('promises only what the page will do', () => {
@@ -80,11 +74,19 @@ describe('sendError', () => {
     expect(page('GET', `${path}/login`)).toContain(' data-opens-itself')
     // Relative: behind another server, the browser sees another address.
     for (const rest of ['', '/', '/login?next=/proxy/x', '/a/b/']) {
-      const start = / data-start="([^"]*)"/.exec(page('POST', path + rest))![1]!
-      expect(new URL(start, `http://other/pi${path}${rest}`).pathname).toBe(`/pi${path}/`)
+      const seen = (name: string): string => {
+        const value = new RegExp(` data-${name}="([^"]*)"`).exec(page('POST', path + rest))![1]!
+        return new URL(value, `http://other/pi${path}${rest}`).href
+      }
+      expect(seen('start')).toBe(`http://other/pi${path}/`)
+      expect(seen('check')).toBe(`http://other/pi${path}/__ewp-check__`)
     }
     expect(page('POST', `${path}/login`)).not.toContain('data-opens-itself')
-    expect(page('POST', '/elsewhere')).not.toMatch(/data-(start|opens)/)
+    expect(page('POST', '/elsewhere')).not.toMatch(/data-(start|check|opens)/)
+    // Where the panel opens an app.
+    expect(page('GET', path.replace('/proxy/', '/open/id-1/'))).toContain(
+      ' data-check="nas/__ewp-check__"',
+    )
   })
 
   it('runs its own script and nothing else', () => {
@@ -101,10 +103,9 @@ describe('sendError', () => {
   })
 
   it('answers programs with JSON', () => {
-    const { status, headers, body } = answerTo(request({ accept: 'application/json' }))
+    const { status, body } = answerTo(request({ accept: 'application/json' }))
     expect(status).toBe(502)
     expect(JSON.parse(body)).toEqual({ error: 'Application is not reachable', reason: 'refused' })
-    expect(headers[ERROR_HEADER]).toBe('refused')
   })
 })
 
@@ -116,7 +117,7 @@ describe('the script of the error page', () => {
   type Answer = string | number | null | Error
   /** What the checks get: a problem, a status without one, or no answer at all. */
   let answers: (Answer | Promise<Answer>)[]
-  let requests: { url: string; method: string; headers: Record<string, string> }[]
+  let requests: string[]
   let reload: jest.Mock
   let state: { textContent: string }
   let page: { href: string; reload: jest.Mock }
@@ -160,6 +161,7 @@ describe('the script of the error page', () => {
     visit = 'navigate',
     opensItself = true,
     start: string | null = null,
+    address: string | null = './__ewp-check__',
   ): void {
     const { body } = answerTo(request(PAGE))
     const script = /<script[^>]*>([\s\S]*)<\/script>/.exec(body)![1]!
@@ -181,7 +183,7 @@ describe('the script of the error page', () => {
           new Map([
             ['data-code', code],
             ['data-app', app],
-            ['data-server', 'server-1'],
+            ['data-check', address],
             ['data-start', start],
           ]).get(name) ?? null,
         hasAttribute: () => opensItself,
@@ -192,20 +194,25 @@ describe('the script of the error page', () => {
       },
       getElementById: (id: string) => (id === 'retry' ? button : state),
     }
-    const fetchPage = (
-      url: string,
-      init: { method: string; headers: Record<string, string> },
-    ): Promise<unknown> => {
-      requests.push({ url, ...init })
+    const fetchPage = (url: string, init: { redirect: string }): Promise<unknown> => {
+      requests.push(url)
+      // A login page elsewhere can only be opened by the browser itself.
+      expect(init.redirect).toBe('manual')
       return Promise.resolve(answers.shift()).then((answer) => {
         if (answer instanceof Error) throw answer
-        const [status, problem] =
-          typeof answer === 'number' ? [answer, null] : [204, answer ?? null]
-        const headers: Record<string, string | null> = {
-          'X-Embedded-Webapp-Proxy-Error': problem,
-          'WWW-Authenticate': wwwAuthenticate,
+        const isElsewhere = answer === 'redirect'
+        const status = typeof answer === 'number' ? answer : isElsewhere ? 0 : answer ? 502 : 200
+        const read = (): Promise<unknown> =>
+          typeof answer === 'number' || isElsewhere
+            ? Promise.reject(new SyntaxError('not JSON'))
+            : Promise.resolve(answer ? { reason: answer } : { ready: true })
+        return {
+          type: isElsewhere ? 'opaqueredirect' : 'basic',
+          status,
+          ok: status === 200,
+          json: read,
+          headers: { get: () => wwwAuthenticate },
         }
-        return { status, headers: { get: (name: string) => headers[name] ?? null } }
       })
     }
     const setInterval = (check: Listener, ms: number): number => {
@@ -267,11 +274,7 @@ describe('the script of the error page', () => {
     expect(reload).not.toHaveBeenCalled()
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]).toMatchObject({
-      headers: { 'X-Embedded-Webapp-Proxy-App': 'server-1 id-1' },
-      // A login page elsewhere can only be opened by the browser itself.
-      redirect: 'manual',
-    })
+    expect(requests[0]).toBe('./__ewp-check__?app=id-1')
   })
 
   it('gives the app the time it needs to open', async () => {
@@ -312,6 +315,39 @@ describe('the script of the error page', () => {
     await arrive('changed')
     pass(20_000)
     expect(state.textContent).toContain('The settings of this app were changed')
+  })
+
+  it('is simply opened again when there is nothing to ask', async () => {
+    open('not-started', '', 'navigate', false, null, null)
+    expect(checks).toBe(false)
+    click()
+    await settle()
+    expect(requests).toEqual([])
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes only the plugin at its word', async () => {
+    // Another app is at the address now, or a web server in front answers.
+    open('refused', 'id-1')
+    answers = [200, 404, 'redirect']
+    for (const text of ['Signal K does not answer.', 'Signal K does not answer.']) {
+      await tick()
+      expect(state.textContent).toBe(text)
+    }
+    expect(reload).not.toHaveBeenCalled()
+    // Only the browser itself can open a login page elsewhere.
+    await tick()
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    // The user can always open a page that is there.
+    open('refused', 'id-1')
+    answers = [404, 200]
+    click()
+    await settle()
+    expect(state.textContent).toBe('Signal K does not answer.')
+    click()
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('shows another problem when there is one', async () => {
@@ -416,8 +452,6 @@ describe('the script of the error page', () => {
     await settle()
     expect(page.href).toBe('/proxy/nas/')
     expect(reload).not.toHaveBeenCalled()
-    // The address of the form is not used for anything any more.
-    expect(requests.map(({ url }) => url)).toEqual(['/proxy/nas/', '/proxy/nas/'])
   })
 
   it('forgets an old message while an app is still starting', async () => {
@@ -476,7 +510,7 @@ describe('the script of the error page', () => {
     expect(state.textContent).toBe('')
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]!.headers).toEqual({ 'X-Embedded-Webapp-Proxy-App': 'server-1 ' })
+    expect(requests[0]).toBe('./__ewp-check__?app=')
   })
 
   it.each([null, 'refused'])(
@@ -499,7 +533,7 @@ describe('the script of the error page', () => {
     expect(state.textContent).toBe('Opening…')
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]!.headers['X-Embedded-Webapp-Proxy-App']).toBe('server-1 id-1')
+    expect(requests[0]).toBe('./__ewp-check__?app=id-1&again')
   })
 
   it.each([
@@ -524,7 +558,7 @@ describe('the script of the error page', () => {
     expect(requests).toHaveLength(1)
     click()
     await settle()
-    expect(requests.map(({ method }) => method)).toEqual(['GET', 'HEAD'])
+    expect(requests).toEqual(['./__ewp-check__?app=id-1', './__ewp-check__?app=id-1&again'])
     expect(reload).toHaveBeenCalledTimes(1)
     await arrive('timeout')
   })
