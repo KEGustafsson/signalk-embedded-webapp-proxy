@@ -216,12 +216,14 @@ describe('the script of the error page', () => {
       return Promise.resolve(answers.shift()).then((answer) => {
         if (answer instanceof Error) throw answer
         const isElsewhere = answer === 'redirect'
-        const status = typeof answer === 'number' ? answer : isElsewhere ? 0 : answer ? 502 : 200
+        const reason = isElsewhere ? undefined : String(answer ?? 'ready').replace('other: ', '')
+        const statuses: Record<string, number> = { ready: 200, changed: 409, 'unknown-app': 404 }
+        const status = typeof answer === 'number' ? answer : reason ? (statuses[reason] ?? 502) : 0
         const read = (): Promise<unknown> =>
           typeof answer === 'number' || isElsewhere
             ? Promise.reject(new SyntaxError('not JSON'))
             : Promise.resolve({
-                ...(answer ? { reason: answer.replace('other: ', '') } : { ready: true }),
+                ...(answer ? { reason } : { ready: true }),
                 proof: answer?.startsWith('other: ') ? undefined : 'proof',
               })
         return {
@@ -379,18 +381,18 @@ describe('the script of the error page', () => {
   it('takes only the plugin at its word', async () => {
     // Another app is at the address now, or a web server in front answers.
     open('refused', 'id-1')
-    answers = [
-      200,
-      404,
-      'other: ready',
-      'other: timeout',
-      'other: changed',
-      'other: unknown-app',
-      'other: not-started',
-    ]
-    while (answers.length > 0) {
-      await tick()
-      expect(state.textContent).toBe('Signal K does not answer.')
+    for (const [text, unproven] of [
+      ['Signal K does not answer.', [502, 'other: timeout', 'other: not-started']],
+      [
+        'Select \u201cTry again\u201d to see whether the app is back.',
+        [200, 404, 'other: ready', 'other: changed', 'other: unknown-app'],
+      ],
+    ] as const) {
+      answers = [...unproven]
+      while (answers.length > 0) {
+        await tick()
+        expect(state.textContent).toBe(text)
+      }
     }
     // The user can still try again.
     expect(marks).toEqual([])
@@ -531,9 +533,8 @@ describe('the script of the error page', () => {
 
   it('says what it is waiting for, as long as that is true', async () => {
     open('refused', 'id-1')
-    answers = ['not-started', new Error('offline'), 'not-started', 502, 'not-started', 404]
-    answers.push('refused', null)
-    for (let i = 0; i < 3; i++) {
+    answers = ['not-started', new Error('offline'), 'not-started', 502, 'refused', null]
+    for (let i = 0; i < 2; i++) {
       await tick()
       expect(state.textContent).toBe('Signal K is still starting this plugin.')
       await tick()

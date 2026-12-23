@@ -290,14 +290,14 @@ return matchMedia('(prefers-color-scheme:dark)').matches}
 function paint(){body.classList.toggle('night',night())}
 paint();setInterval(paint,1000);
 function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
-function read(r,clicked){
+function read(r){
 if(r.type==='opaqueredirect'||r.status===401||r.status===403)return{};
-return r.json().catch(function(){if(clicked&&r.status<500)return{};throw 0})}
+return r.json().catch(function(){if(r.status<500)return{};throw 0})}
 function check(clicked){
 if(!address){go();return Promise.resolve()}
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
 return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{method:clicked&&app&&code==='changed'?'POST':'GET',cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
-r=response;return read(r,clicked)}).then(function(answer){
+r=response;return read(r)}).then(function(answer){
 if(over||opening&&!clicked)return;
 var now=answer.reason,login=r.status===401||r.status===403;
 var ours=answer.proof===proof;
@@ -307,7 +307,7 @@ else if(ours&&app&&now==='not-started'&&(clicked||now!==code))say('Signal K is s
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
 else if(clicked){if(now||r.status<500)go();else throw 0}
 else if(r.type==='opaqueredirect')say('You may have to log in again. Select \\u201cTry again\\u201d to go on.');
-else if(!ours)throw 0;
+else if(!ours){if(r.status<500)say('Select \\u201cTry again\\u201d to see whether the app is back.');else throw 0}
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
 else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();

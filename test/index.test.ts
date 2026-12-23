@@ -1574,6 +1574,14 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
             ])
           })
 
+          it('but not if its place was given to another app meanwhile', () => {
+            const late = { 'x-ewp-page': '1' }
+            plugin.start({ apps: [...apps].reverse() }, jest.fn())
+            expect(passOn(late, {})).not.toHaveProperty('set-cookie')
+            plugin.start({ apps }, jest.fn())
+            expect(passOn(late, {})).toHaveProperty('set-cookie')
+          })
+
           it.each(['GET', 'POST'])('so that no other app gets the checks (%s)', (method) => {
             const originalUrl = `${PATH}grafana${INNER}/__ewp-check__?at=1&app=2`
             const [pair] = cookieFor('boat:3000').split(';')
@@ -4245,6 +4253,17 @@ describe('pure helpers (direct unit tests)', () => {
   })
 
   describe('rewriteSetCookie', () => {
+    it('lets a cookie for a path above the app cover the whole app', () => {
+      for (const path of ['/a', '/a/', '/a/b', '/a/b/', '/']) {
+        expect(H.rewriteSetCookie([`s=1; Path=${path}`], PREFIX, '/a/b')).toEqual([
+          `s=1; Path=${PREFIX}/`,
+        ])
+      }
+      expect(H.rewriteSetCookie(['s=1; Path=/a/bc'], PREFIX, '/a/b')).toEqual([
+        `s=1; Path=${PREFIX}/a/bc`,
+      ])
+    })
+
     it('keeps Path=/ for __Host- prefixed cookies so the browser does not reject them', () => {
       const out = H.rewriteSetCookie(['__Host-sess=x; Path=/; Secure; HttpOnly'], PREFIX, '/')
       expect(out[0]).toContain('Path=/')
