@@ -97,13 +97,13 @@ export function readForeignCheck(req: RoutedRequest): ForeignCheck | undefined {
   const [path, query] = (req.originalUrl ?? '').split('?', 2)
   if (!path?.endsWith(`/${CHECK_PATH}`)) return undefined
   const values = new URLSearchParams(query)
+  const way = wayOf(values.get('via'))
   // An app can have a page of this name for something else.
-  if (!/^[0-9a-f]{12}$/.test(values.get('at') ?? '')) return undefined
+  if (!/^[0-9a-f]{12}$/.test(values.get('at') ?? '') || way.length === 0) return undefined
   return {
     again: values.has('again'),
     isFor: (appId) => {
       const here = [...wayOf(req.headers?.[VIA_HEADER]), appId]
-      const way = wayOf(values.get('via'))
       return here.every((id, index) => id === way[index])
     },
   }
@@ -188,6 +188,18 @@ export const CHANGED_ANSWER: ErrorAnswer = {
   title: 'The settings of this app were changed',
   message: 'Its address may lead to another app now.',
   advice: ['Open it again from the list of apps.'],
+}
+
+/**
+ * For the check of another server, when its app is here again, but this browser
+ * has opened another one at the address since. What that has left in the browser
+ * is not for this app, so the check does not get there. After a click, the page
+ * is loaded again, and the user can choose.
+ */
+export const OTHER_OPENED_ANSWER: ErrorAnswer = {
+  ...CHANGED_ANSWER,
+  code: 'other-opened',
+  error: 'This browser has opened another app at this address',
 }
 
 /**

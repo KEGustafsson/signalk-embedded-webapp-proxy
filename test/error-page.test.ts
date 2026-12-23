@@ -230,7 +230,12 @@ describe('the script of the error page', () => {
         if (answer instanceof Error) throw answer
         const isElsewhere = answer === 'redirect'
         const reason = isElsewhere ? undefined : String(answer ?? 'ready').replace('other: ', '')
-        const statuses: Record<string, number> = { ready: 200, changed: 409, 'unknown-app': 404 }
+        const statuses: Record<string, number> = {
+          ready: 200,
+          changed: 409,
+          'other-opened': 409,
+          'unknown-app': 404,
+        }
         const status = typeof answer === 'number' ? answer : reason ? (statuses[reason] ?? 502) : 0
         const read = (): Promise<unknown> =>
           typeof answer === 'number' || isElsewhere
@@ -398,7 +403,7 @@ describe('the script of the error page', () => {
       ['Signal K does not answer.', [502, 'other: timeout', 'other: not-started']],
       [
         'Select \u201cTry again\u201d to see whether the app is back.',
-        [200, 404, 'other: ready', 'other: unknown-app'],
+        [200, 404, 'other: ready', 'other: unknown-app', 'other: other-opened'],
       ],
     ] as const) {
       answers = [...unproven]
@@ -414,6 +419,13 @@ describe('the script of the error page', () => {
     await tick()
     expect(state.textContent).toContain('You may have to log in again.')
     expect(reload).not.toHaveBeenCalled()
+    click()
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    // The server in between lets the user choose when the page is loaded again.
+    open('refused', 'id-1')
+    answers = ['other: other-opened']
     click()
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
