@@ -6,8 +6,8 @@ Configure one or more applications (Portainer CE, Grafana, Node-RED, etc.). They
 
 ## Screenshots
 
-| App selector                                                       | Plugin configuration                                             |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| App selector | Plugin configuration |
+| --- | --- |
 | ![Embedded webapp selector in the SignalK admin UI](doc/webui.jpg) | ![Plugin configuration form for an embedded app](doc/config.jpg) |
 
 ## Prerequisites
@@ -44,14 +44,14 @@ After installation, configure the plugin in the SignalK admin UI:
 3. Enable the plugin
 4. Add one or more applications under **Web Applications**:
 
-| Field                              | Description                                                                                                                                                                                                                                                                                                                                                               | Default            |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| **Name**                           | Display name shown in the app selector                                                                                                                                                                                                                                                                                                                                    | `My App`           |
-| **Proxy Path**                     | Custom path identifier (e.g. `portainer`). When set, the app is also accessible at `/plugins/signalk-embedded-webapp-proxy/proxy/<appPath>`. Must start with a letter; only letters, digits, and hyphens allowed. Values are normalised to lowercase, so `Portainer` and `portainer` resolve to the same path; configuring two apps that differ only in case is rejected. | _(none)_           |
-| **Application URL**                | URL with protocol and host required; port is optional (defaults to `80` for http, `443` for https); base path is optional — e.g. `http://192.168.1.100:9000`, `https://myapp.local/admin`                                                                                                                                                                                 | `http://127.0.0.1` |
-| **Allow Self-Signed Certificates** | Accept self-signed TLS certs (HTTPS only)                                                                                                                                                                                                                                                                                                                                 | `false`            |
-| **Rewrite Absolute Paths**         | Inject a script into HTML responses that rewrites absolute API paths (e.g. `/api/auth`) so they route through the proxy. Enable for SPAs like Portainer or Grafana — eliminates the need for `--base-url` on the target container.                                                                                                                                        | `false`            |
-| **Timeout (ms)**                   | `apps[].timeout` — milliseconds to wait for the target before returning a 502. `0` disables the timeout. E.g. `5000` for 5 s.                                                                                                                                                                                                                                             | `0`                |
+| Field                              | Description                                                                          | Default              |
+| ---------------------------------- | ------------------------------------------------------------------------------------ | -------------------- |
+| **Name**                           | Display name shown in the app selector                                               | `My App`             |
+| **Proxy Path**                     | Custom path identifier (e.g. `portainer`). When set, the app is also accessible at `/plugins/signalk-embedded-webapp-proxy/proxy/<appPath>`. Must start with a letter; only letters, digits, and hyphens allowed. Values are normalised to lowercase, so `Portainer` and `portainer` resolve to the same path; configuring two apps that differ only in case is rejected. | _(none)_ |
+| **Application URL**                | URL with protocol and host required; port is optional (defaults to `80` for http, `443` for https); base path is optional — e.g. `http://192.168.1.100:9000`, `https://myapp.local/admin` | `http://127.0.0.1` |
+| **Allow Self-Signed Certificates** | Accept self-signed TLS certs (HTTPS only)                                            | `false`              |
+| **Rewrite Absolute Paths**         | Inject a script into HTML responses that rewrites absolute API paths (e.g. `/api/auth`) so they route through the proxy. Enable for SPAs like Portainer or Grafana — eliminates the need for `--base-url` on the target container. | `false` |
+| **Timeout (ms)**                   | `apps[].timeout` — milliseconds to wait for the target before returning a 502. `0` disables the timeout. E.g. `5000` for 5 s. | `0` |
 
 5. Click **Submit** to save
 
@@ -114,10 +114,10 @@ If an `appPath` is configured, the app is also accessible at:
 /plugins/signalk-embedded-webapp-proxy/proxy/{appPath}/
 ```
 
-| App                                      | Proxy URLs                                                                                                     |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| First app (index 0, appPath `portainer`) | `/plugins/signalk-embedded-webapp-proxy/proxy/0/` or `/plugins/signalk-embedded-webapp-proxy/proxy/portainer/` |
-| Second app (index 1, no appPath)         | `/plugins/signalk-embedded-webapp-proxy/proxy/1/`                                                              |
+| App | Proxy URLs |
+|-----|-----------|
+| First app (index 0, appPath `portainer`)  | `/plugins/signalk-embedded-webapp-proxy/proxy/0/` or `/plugins/signalk-embedded-webapp-proxy/proxy/portainer/` |
+| Second app (index 1, no appPath) | `/plugins/signalk-embedded-webapp-proxy/proxy/1/` |
 
 The list of configured apps (name, index, appPath) is also available as JSON:
 
@@ -221,7 +221,6 @@ docker run -d \
   - `168.63.129.16` (Azure wireserver)
 
   DNS rebinding (a configured hostname later resolving to one of these IPs) is not addressed — restrict the plugin to trusted internal apps.
-
 - **Status line discloses upstream hosts.** The plugin's status message in the SignalK admin UI lists every configured `scheme://host:port` so admins can verify their config. This means internal hostnames are visible to anyone with SignalK admin access.
 - **Maximum 16 apps.** Configurations with more than 16 apps have the overflow silently dropped (with an error log per dropped entry); add a smaller second instance of the plugin if you need more.
 - **Client-supplied `X-Forwarded-*` headers are not preserved.** The plugin overwrites `X-Forwarded-For` with the directly-observed remote address and accepts only `http`/`https`/`ws`/`wss` for `X-Forwarded-Proto`. Do not deploy this plugin behind another reverse proxy that you expect to extend a forwarded chain through to upstream apps.
