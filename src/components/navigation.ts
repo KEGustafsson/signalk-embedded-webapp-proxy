@@ -18,6 +18,9 @@ const PARAM = 'app'
 /** Only in links: which app was meant, in case its name belongs to another one by now. */
 const MEANT = 'appId'
 
+/** Only in the steps of the Back button: which app was open, for the same reason. */
+const OPENED = 'ewpApp'
+
 function read(name: string): string | null {
   const value = new URLSearchParams(window.location.search).get(name)
   // Newer servers redirect to an address that ends with a slash. No value has one.
@@ -41,42 +44,52 @@ export function hrefFor(key: string | null, meant?: string): string {
 
 export interface Navigation {
   current: string | null
-  /** Identity of the app that a link to `current` was meant for, if it was opened by one. */
+  /** Identity of the app that a link or a step back to `current` is meant for, if known. */
   meant: string | null
   /** Show an app, or the list of apps for null. */
   open: (key: string | null) => void
   /** The same, but without adding a step for the Back button. */
   replace: (key: string | null) => void
-  /** The app of a link is the one that was meant. From here on, only its name counts. */
-  confirm: () => void
+  /** The app that is open is the one that was meant. In the address, only its name counts now. */
+  confirm: (id: string) => void
+}
+
+function stateFor(opened?: string): Record<string, unknown> {
+  // The admin page keeps something of its own there.
+  return { ...(window.history.state as Record<string, unknown> | null), [OPENED]: opened }
+}
+
+function openedBefore(): string | null {
+  return (window.history.state as Record<string, string> | null)?.[OPENED] ?? null
 }
 
 export function useNavigation(): Navigation {
-  const [current, setCurrent] = React.useState(readApp)
-  const [meant] = React.useState(() => read(MEANT))
+  // In one state: older versions of React draw the panel after each change.
+  const [place, setPlace] = React.useState(() => ({ current: readApp(), meant: read(MEANT) }))
 
   React.useEffect(() => {
-    const update = (): void => setCurrent(readApp())
+    const update = (): void => setPlace({ current: readApp(), meant: openedBefore() })
     window.addEventListener('popstate', update)
     return () => window.removeEventListener('popstate', update)
   }, [])
 
   const open = React.useCallback((key: string | null) => {
     if (key === readApp()) return // Another step here would make Back do nothing.
-    window.history.pushState(window.history.state, '', hrefFor(key))
-    setCurrent(key)
+    window.history.pushState(stateFor(), '', hrefFor(key))
+    setPlace({ current: key, meant: null })
   }, [])
 
   const replace = React.useCallback((key: string | null) => {
-    window.history.replaceState(window.history.state, '', hrefFor(key))
-    setCurrent(key)
+    window.history.replaceState(stateFor(), '', hrefFor(key))
+    setPlace({ current: key, meant: null })
   }, [])
 
-  const confirm = React.useCallback(() => {
+  const confirm = React.useCallback((id: string) => {
     // Not earlier: after a reload, the link has to be checked again. And not
     // later: bookmarks are for the name.
-    if (read(MEANT) !== null) replace(readApp())
-  }, [replace])
+    if (read(MEANT) === null && openedBefore() === id) return
+    window.history.replaceState(stateFor(id), '', hrefFor(readApp()))
+  }, [])
 
-  return { current, meant, open, replace, confirm }
+  return { ...place, open, replace, confirm }
 }

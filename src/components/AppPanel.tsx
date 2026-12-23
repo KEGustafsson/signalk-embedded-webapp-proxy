@@ -80,7 +80,7 @@ const AppPanel: React.FC = () => {
   const { app: current, gone } = useOpenApp(apps, currentKey, state === 'ready', meant)
 
   React.useEffect(() => {
-    if (current) confirm()
+    if (current) confirm(current.id)
   }, [current, confirm])
 
   React.useEffect(() => {

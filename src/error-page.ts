@@ -89,10 +89,7 @@ function wayOf(value: unknown): string[] {
 interface ForeignCheck {
   /** The user has clicked. Only then may the browser ask for a password. */
   again: boolean
-  /**
-   * Whether the page came from this app. If a web server in between has dropped
-   * the header, nobody knows, and the check is a request like any other.
-   */
+  /** Whether the page came from this app. */
   isFor: (appId: string) => boolean
 }
 
@@ -102,12 +99,12 @@ export function readForeignCheck(req: RoutedRequest): ForeignCheck | undefined {
   const values = new URLSearchParams(query)
   const way = wayOf(values.get('via'))
   // An app can have a page of this name for something else.
-  if (!/^[0-9a-f]{12}$/.test(values.get('at') ?? '') || !values.has('time')) return undefined
+  if (!/^[0-9a-f]{12}$/.test(values.get('at') ?? '') || way.length === 0) return undefined
   return {
     again: values.has('again'),
     isFor: (appId) => {
       const here = [...wayOf(req.headers?.[VIA_HEADER]), appId]
-      return way.length === 0 || here.every((id, index) => id === way[index])
+      return here.every((id, index) => id === way[index])
     },
   }
 }

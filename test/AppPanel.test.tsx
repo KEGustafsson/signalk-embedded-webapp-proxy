@@ -794,6 +794,24 @@ describe('switching between apps', () => {
   })
 })
 
+it('does not open another app with the Back button that has got the name since', async () => {
+  const [grafana, ...others] = APPS
+  await renderPanel()
+  fireEvent.click(tile('Grafana'))
+  switchTo('Portainer')
+  serve([{ ...grafana!, id: 'new', name: 'Other' }, ...others])
+  document.dispatchEvent(new Event('visibilitychange'))
+  await settle()
+  await goBack()
+  expect(screen.getByRole('status')).toHaveTextContent('The app was closed because it was')
+  expect(screen.queryByTitle('Other')).not.toBeInTheDocument()
+  // The user can open it, and Back leads to it from then on.
+  fireEvent.click(tile('Other'))
+  switchTo('Portainer')
+  await goBack()
+  expect(screen.getByTitle('Other')).toBeVisible()
+})
+
 it('needs no extra Back step after tapping the open app again', async () => {
   await renderPanel()
   fireEvent.click(tile('Grafana'))

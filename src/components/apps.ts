@@ -80,7 +80,7 @@ export function useApps(openApp: string | null): {
  * The app at a place in the list, for as long as it stays the same app. If the
  * settings are changed so that the place leads somewhere else, or nowhere, the
  * app is `gone`. The new one must be opened by the user, not by itself.
- * `meant` is the identity of the app at the start, if it is known.
+ * `meant` is the identity of the app before it is open, if it is known.
  */
 export function useOpenApp(
   apps: AppInfo[],
@@ -88,17 +88,17 @@ export function useOpenApp(
   isReady: boolean,
   meant: string | null,
 ): { app: AppInfo | undefined; gone: AppInfo | null } {
-  const [opened, setOpened] = React.useState<AppInfo | null>(() =>
-    key !== null && meant !== null
-      ? { index: -1, id: meant, addressId: '', name: 'The app', appPath: key }
-      : null,
-  )
+  const [opened, setOpened] = React.useState<AppInfo | null>(null)
   const found = apps.find((app) => appKey(app) === key)
-  const isGone = isReady && opened !== null && appKey(opened) === key && found?.id !== opened.id
+  let expected = opened !== null && appKey(opened) === key ? opened : null
+  if (expected === null && key !== null && meant !== null) {
+    expected = { index: -1, id: meant, addressId: '', name: 'The app', appPath: key }
+  }
+  const isGone = isReady && expected !== null && found?.id !== expected.id
   React.useEffect(() => {
     if (isReady && !isGone) setOpened(found ?? null)
   }, [found, isReady, isGone])
   // Older versions of React show the list for a moment before it counts as ready.
   if (!isReady) return { app: undefined, gone: null }
-  return isGone ? { app: undefined, gone: opened } : { app: found, gone: null }
+  return isGone ? { app: undefined, gone: expected } : { app: found, gone: null }
 }
