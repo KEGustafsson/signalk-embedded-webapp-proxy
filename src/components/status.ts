@@ -15,11 +15,14 @@ export function useStatus(active: boolean): Map<string, AppStatus> {
     if (!active) return
     const controller = new AbortController()
     let latest = 0
+    let shown = 0
     const update = (): void => {
       if (document.hidden) return
       const round = ++latest
       const show = (list: AppStatus[]): void => {
-        if (controller.signal.aborted || round !== latest) return
+        // Over a slow connection, the next round can start before this one ends.
+        if (controller.signal.aborted || round < shown) return
+        shown = round
         setStatus(new Map(list.map((entry) => [statusKey(entry), entry])))
       }
       // Without an answer, nobody knows, for example while the plugin is
