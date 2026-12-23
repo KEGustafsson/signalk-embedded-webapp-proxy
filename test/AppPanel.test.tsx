@@ -30,7 +30,7 @@ const APPS: AppInfo[] = [
   { index: 3, id: 'id3', name: 'Freeboard', appPath: 'freeboard' },
 ].map(asIs)
 
-let status: AppStatus[]
+let status: AppStatus[] | null
 /** The answer of Signal K about the time of day: a mode, an HTTP error, or null for not found. */
 let mode: string | number | null
 const MODE_URL = '/signalk/v1/api/vessels/self/environment/mode/value'
@@ -89,7 +89,7 @@ beforeEach(() => {
   window.localStorage.clear()
   global.fetch = jest.fn((url: string) => {
     if (url === `${PLUGIN}/apps`) return appsAnswer()
-    if (url !== MODE_URL) return json(status)
+    if (url !== MODE_URL) return status ? json(status) : Promise.resolve({ ok: false, status: 503 })
     if (typeof mode === 'string') return json(mode)
     return Promise.resolve({ ok: false, status: mode ?? 404 })
   }) as unknown as typeof fetch
@@ -170,6 +170,10 @@ describe('the list of apps', () => {
       status = [{ index: 0, id: 'id0', online: true }]
       await act(() => jest.advanceTimersByTimeAsync(15_000))
       expect(tile('Grafana')).toHaveTextContent('Ready')
+      // While the plugin is stopped, nobody knows.
+      status = null
+      await act(() => jest.advanceTimersByTimeAsync(15_000))
+      expect(tile('Grafana')).toHaveTextContent('Checking')
     } finally {
       jest.useRealTimers()
     }
