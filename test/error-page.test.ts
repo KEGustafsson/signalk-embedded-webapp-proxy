@@ -66,8 +66,8 @@ describe('the script of the error page', () => {
   let click: Listener
   let tick: () => Promise<void>
   /** What the checks get: a problem, a status without one, or no answer at all. */
-  let answers: (string | number | null | Error)[]
-  let requests: { headers: Record<string, string> }[]
+  let answers: (string | number | null | Error | Promise<never>)[]
+  let requests: { method: string; headers: Record<string, string> }[]
   let reload: jest.Mock
   let state: { textContent: string }
   let checks: boolean
@@ -99,11 +99,12 @@ describe('the script of the error page', () => {
     }
     const fetchPage = (
       _url: string,
-      init: { headers: Record<string, string> },
+      init: { method: string; headers: Record<string, string> },
     ): Promise<unknown> => {
       requests.push(init)
       const answer = answers.shift()
       if (answer instanceof Error) return Promise.reject(answer)
+      if (answer instanceof Promise) return answer
       const [status, problem] = typeof answer === 'number' ? [answer, null] : [204, answer]
       return Promise.resolve({ status, headers: { get: () => problem } })
     }
@@ -138,7 +139,11 @@ describe('the script of the error page', () => {
     expect(reload).not.toHaveBeenCalled()
     await tick()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(requests[0]!.headers).toEqual({ 'X-Embedded-Webapp-Proxy-App': 'id-1' })
+    expect(requests[0]).toMatchObject({
+      headers: { 'X-Embedded-Webapp-Proxy-App': 'id-1' },
+      // A login page elsewhere can only be opened by the browser itself.
+      redirect: 'manual',
+    })
   })
 
   it('shows another problem when there is one', async () => {
@@ -149,12 +154,11 @@ describe('the script of the error page', () => {
   })
 
   it.each([
-    ['refused', 'reload', 2],
-    ['unusable-page', 'reload', 6],
-    ['unusable-page', '', 6], // a browser that does not tell
-    ['unusable-page', 'navigate', 1],
-  ])('does not hurry when only this page fails (%s, %s)', async (code, visit, checksNeeded) => {
-    open(code, 'id-1', visit)
+    ['navigate', 1],
+    ['reload', 2],
+    ['', 2], // a browser that does not tell
+  ])('does not hurry when opening it again has not helped (%s)', async (visit, checksNeeded) => {
+    open('refused', 'id-1', visit)
     answers = Array.from({ length: checksNeeded }, () => null)
     for (let i = 1; i < checksNeeded; i++) await tick()
     expect(reload).not.toHaveBeenCalled()
@@ -208,10 +212,14 @@ describe('the script of the error page', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('does not wait for an app at an address that has none', async () => {
-    open('unknown-app', '')
+  it.each([
+    ['unknown-app', ''], // another app may be set up there later
+    ['changed', ''],
+    ['unusable-page', 'id-1'], // the app may have done already what the address asks for
+  ])('leaves it to the user to open it again (%s)', async (code, app) => {
+    open(code, app)
     expect(checks).toBe(false)
-    answers = ['unknown-app']
+    answers = [null]
     click()
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
@@ -251,13 +259,15 @@ describe('the script of the error page', () => {
     expect(state.textContent).toContain(text)
   })
 
-  it('uses the answer that is on its way when the user asks', async () => {
-    open('refused', 'id-1')
-    answers = ['refused']
-    const checked = tick()
-    click()
-    await checked
+  it('does not let the user wait for a check that is on its way', async () => {
+    open('timeout', 'id-1')
+    answers = [new Promise<never>(() => undefined), null]
+    await tick()
+    await tick()
     expect(requests).toHaveLength(1)
+    click()
+    await settle()
+    expect(requests.map(({ method }) => method)).toEqual(['GET', 'HEAD'])
     expect(reload).toHaveBeenCalledTimes(1)
   })
 })

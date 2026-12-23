@@ -37,21 +37,22 @@ export function appIdentity(app: AppInfo): string {
   return `${app.appPath ?? ''} ${app.id}`
 }
 
+/** Leads to this app only, even when another one has taken its place by now. */
 export function appUrl(app: AppInfo): string {
-  return `${PLUGIN_PATH}/proxy/${app.appPath ?? String(app.index)}/`
+  return `${PLUGIN_PATH}/open/${app.id}/${app.appPath ?? String(app.index)}`
 }
 
 /** The server answered, but does not let this user in. */
 export class NotAllowedError extends Error {}
 
-async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(`${PLUGIN_PATH}${path}`, { signal })
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`${PLUGIN_PATH}${path}`, signal ? { signal } : {})
   if (response.status === 401 || response.status === 403) throw new NotAllowedError()
   if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
   return (await response.json()) as T
 }
 
-export function fetchApps(signal: AbortSignal): Promise<AppInfo[]> {
+export function fetchApps(signal?: AbortSignal): Promise<AppInfo[]> {
   return getJson<AppInfo[]>('/apps', signal)
 }
 

@@ -16,7 +16,13 @@ import {
   unreachableAnswer,
   unusablePageAnswer,
 } from './error-page'
-import { classifyError, createStatusChecker, type AppStatus } from './reachability'
+import {
+  classifyError,
+  createStatusChecker,
+  probe,
+  type AppStatus,
+  type StatusTarget,
+} from './reachability'
 
 interface ServerAPIWithServer extends ServerAPI {
   server?: Server
@@ -120,6 +126,10 @@ const REWRITE_SCRIPT_OPEN = `<script ${REWRITE_SCRIPT_MARKER}>`
 // Pattern for custom app path identifiers — must start with a letter so it
 // cannot be confused with a numeric index.
 const APP_PATH_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]*$/
+
+// Longer than for the list of apps: a slow app must not look as if it were off
+// to somebody who waits for it.
+const CHECK_TIMEOUT_MS = 10_000
 
 const PROXY_SUBPATH = '/proxy'
 const PLUGIN_PATH_PREFIX = `/plugins/${PLUGIN_ID}`
@@ -754,6 +764,27 @@ function resolveAppIndex(appId: string, apps: (AppConfig | null)[]): number {
   return apps.findIndex((a) => a != null && a.appPath === appId.toLowerCase())
 }
 
+/** What to ask for to see whether an app is running. */
+function statusTarget(app: AppConfig): StatusTarget {
+  return {
+    id: appIdentity(app),
+    // Exactly one slash at the end, like the address the panel opens.
+    url: `${buildTarget(app).replace(/\/+$/, '')}/`,
+    allowSelfSigned: app.allowSelfSigned,
+  }
+}
+
+/**
+ * Find an app by its identity. After a change of the settings, it may be at
+ * another place than before, and another app at its old one. The place only
+ * tells two entries with the same address apart.
+ */
+function resolveAppIdentity(id: string, place: string, apps: (AppConfig | null)[]): number {
+  const isIt = (app: AppConfig | null | undefined): boolean => !!app && appIdentity(app) === id
+  const index = resolveAppIndex(place, apps)
+  return isIt(apps[index]) ? index : apps.findIndex(isIt)
+}
+
 /**
  * Build a <script> tag that patches fetch, XMLHttpRequest, WebSocket,
  * history.pushState/replaceState, and location.assign/replace so absolute
@@ -1293,20 +1324,24 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       sendError(req, res, CHANGED_ANSWER)
       return
     }
-    void checkStatus().then((apps) => {
-      const status = apps.find((entry) => entry.index === index)
-      if (!status || currentApps[index] !== appConfig) {
+    if (req.method === 'HEAD') {
+      res.writeHead(204, { 'Cache-Control': 'no-store' })
+      res.end()
+      return
+    }
+    void probe(statusTarget(appConfig), CHECK_TIMEOUT_MS).then((result) => {
+      if (currentApps[index] !== appConfig) {
         // The plugin was restarted in the meantime. The next check will tell.
         sendError(req, res, NOT_STARTED_ANSWER)
         return
       }
       // An app without a start page is running, too. It may well have this page.
-      if (status.online || status.reason === 'no-page') {
+      if (result.online || result.reason === 'no-page') {
         res.writeHead(204, { 'Cache-Control': 'no-store' })
         res.end()
         return
       }
-      sendError(req, res, unreachableAnswer(appConfig.name, status.id, status.reason))
+      sendError(req, res, unreachableAnswer(appConfig.name, appIdentity(appConfig), result.reason))
     })
   }
 
@@ -1567,17 +1602,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       // there is no window where started=true but no listener is attached.
       currentApps = nextApps
       proxies = nextProxies
-      checkStatus = createStatusChecker(
-        nextApps.map(
-          (a) =>
-            a && {
-              id: appIdentity(a),
-              // Exactly one slash at the end, like the address the panel opens.
-              url: `${buildTarget(a).replace(/\/+$/, '')}/`,
-              allowSelfSigned: a.allowSelfSigned,
-            },
-        ),
-      )
+      checkStatus = createStatusChecker(nextApps.map((a) => a && statusTarget(a)))
       started = true
     },
 
@@ -1631,6 +1656,31 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         }
         res.setHeader('Cache-Control', 'no-store')
         void checkStatus().then((apps) => res.json(apps))
+      })
+
+      // Where the panel opens an app. The address names the app itself, not its
+      // place in the list, so it never leads to another one, however old it is.
+      router.get('/open/:id/:place', (req: Request, res: Response): void => {
+        if (!started) {
+          sendError(req, res, NOT_STARTED_ANSWER)
+          return
+        }
+        const { id, place } = req.params
+        const index = resolveAppIdentity(firstHeaderValue(id), firstHeaderValue(place), currentApps)
+        if (req.headers[APP_HEADER.toLowerCase()] !== undefined) {
+          answerCheck(req, res, index, '')
+          return
+        }
+        const appConfig = currentApps[index]
+        if (!appConfig) {
+          sendError(req, res, CHANGED_ANSWER)
+          return
+        }
+        res.writeHead(302, {
+          Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${appConfig.appPath || String(index)}/`,
+          'Cache-Control': 'no-store',
+        })
+        res.end()
       })
 
       // Single parameterized route handles both numeric indices (e.g. /proxy/0)

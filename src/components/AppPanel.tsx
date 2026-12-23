@@ -1,7 +1,7 @@
 import React from 'react'
 import { AppBar } from './AppBar'
 import { AppFrame } from './AppFrame'
-import { appIdentity, appKey, appRef, SETTINGS_HREF, type AppInfo } from './api'
+import { appIdentity, appKey, appRef, appUrl, SETTINGS_HREF, type AppInfo } from './api'
 import { useApps, useOpenApp } from './apps'
 import { ClosedMessage, Home } from './Home'
 import { Icon } from './icons'
@@ -89,14 +89,19 @@ const AppPanel: React.FC = () => {
     return () => window.removeEventListener('blur', hide)
   }, [barShown])
 
-  const reload = (key: string): void => {
-    const frame = frames.current.get(key)
+  const reload = async (app: AppInfo): Promise<void> => {
+    const list = await refresh()
+    const frame = frames.current.get(appKey(app))
+    // If another app has taken its place, the panel closes this one by itself.
+    if (!frame || (list && !list.some((other) => appRef(other) === appRef(app)))) return
     try {
+      // Without a list, the start page says what is wrong and waits.
+      if (!list) throw new Error('Signal K does not answer')
       // Stay on the page the app is showing now.
-      frame?.contentWindow?.location.reload()
+      frame.contentWindow?.location.reload()
     } catch {
-      // The app has navigated to another site. Go back to its start page.
-      if (frame) frame.src = frame.getAttribute('src') ?? ''
+      // Also after the app has navigated to another site.
+      frame.src = appUrl(app)
     }
   }
 
@@ -185,12 +190,11 @@ const AppPanel: React.FC = () => {
           fullScreen={fullScreen.active}
           opensFirst={firstApp === appIdentity(current)}
           onHome={() => open(null)}
-          onMenu={refresh}
           onOpen={(key) => {
             open(key)
             setBarShown(false)
           }}
-          onReload={() => reload(appKey(current))}
+          onReload={() => void reload(current)}
           onToggleFullScreen={fullScreen.toggle}
           onToggleOpensFirst={canOpenFirst(current) ? () => toggleOpensFirst(current) : undefined}
         />
