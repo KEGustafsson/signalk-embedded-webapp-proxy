@@ -153,6 +153,22 @@ describe('routes', () => {
     expect((await fetch(`${base}${PLUGIN}/apps/0/icon`)).status).toBe(404)
   })
 
+  it('takes browsers to the proper address of an app, but not of an unknown one', async () => {
+    const asPage = {
+      redirect: 'manual' as const,
+      headers: { accept: 'text/html', 'sec-fetch-dest': 'document' },
+    }
+    start({ name: 'Tool', appPath: 'tool', url: 'http://127.0.0.1:1' })
+    const proper = await fetch(`${base}${PLUGIN}/proxy/0/a/b?c=/d`, asPage)
+    expect(proper.status).toBe(307)
+    expect(new URL(proper.headers.get('location')!, proper.url).href).toBe(
+      `${base}${PLUGIN}/proxy/tool/a/b?c=/d`,
+    )
+    const unknown = await fetch(`${base}${PLUGIN}/proxy/nothing`, asPage)
+    expect(unknown.status).toBe(404)
+    expect(unknown.headers.get('x-embedded-webapp-proxy-error')).toBe('unknown-app')
+  })
+
   describe('a webapp of this Signal K server', () => {
     it('is opened directly, without the proxy', async () => {
       start({

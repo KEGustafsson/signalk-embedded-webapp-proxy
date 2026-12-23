@@ -9,6 +9,7 @@ import { createProxyMiddleware, fixRequestBody, type RequestHandler } from 'http
 import {
   APP_HEADER,
   ERROR_HEADER,
+  isPageLoad,
   CHANGED_ANSWER,
   NOT_STARTED_ANSWER,
   sendError,
@@ -24,6 +25,7 @@ import {
   createStatusChecker,
   probe,
   type AppStatus,
+  shareProbes,
   type StatusTarget,
 } from './reachability'
 
@@ -486,6 +488,25 @@ function takeAppCookie(req: IncomingMessage): string | undefined {
   if (rest) req.headers.cookie = rest
   else delete req.headers.cookie
   return id
+}
+
+/**
+ * An app with a name can be reached by its number, too, and names can be written
+ * in several ways. The cookies of the app, and the one that binds its pages to
+ * it, are for one address only. Browsers are taken there. Other programs may not
+ * follow, and do not need to.
+ *
+ * The result is relative, so it is right behind another web server as well.
+ */
+function properAddress(req: Request, place: string): string | undefined {
+  const { baseUrl, originalUrl, headers } = req
+  if (!baseUrl || !originalUrl) return undefined
+  const rest = originalUrl.slice(baseUrl.length)
+  const isProper = baseUrl.endsWith(`/${place}`) && rest.startsWith('/')
+  const isBrowser = isPageLoad(req) || !!headers.referer || !!headers['sec-fetch-mode']
+  if (isProper || !isBrowser) return undefined
+  const depth = rest.split('?', 1)[0]!.split('/').length - 1
+  return `${'../'.repeat(depth)}${place}/${rest.replace(/^\//, '')}`
 }
 
 /** Canonicalise a hostname for comparison: trim, lowercase, and strip trailing dots. */
@@ -1461,6 +1482,8 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
     return icon
   }
 
+  const probeForPages = shareProbes((target) => probe(target, CHECK_TIMEOUT_MS, true))
+
   /** Tell an error page whether its app is back. `meantFor` is empty if it knows no app. */
   function answerCheck(req: Request, res: Response, index: number, meantFor: string): void {
     const appConfig = currentApps[index]
@@ -1474,7 +1497,7 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
       res.end()
       return
     }
-    void probe(statusTarget(appConfig), CHECK_TIMEOUT_MS, true).then((result) => {
+    void probeForPages(statusTarget(appConfig)).then((result) => {
       if (currentApps[index] !== appConfig) {
         // The plugin was restarted in the meantime. The next check will tell.
         sendError(req, res, NOT_STARTED_ANSWER)
@@ -1946,6 +1969,17 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
           const pair = idx >= 0 && idx < proxies.length ? proxies[idx] : undefined
           if (!pair) {
             sendError(req, res, { ...unknownAppAnswer(appId), ...meant })
+            return
+          }
+          const place = currentApps[idx]?.appPath || String(idx)
+          const proper = properAddress(req, place)
+          if (proper !== undefined) {
+            res.writeHead(307, {
+              Location: proper,
+              ...(boundTo === undefined ? {} : { 'Set-Cookie': appCookie(req, place, boundTo) }),
+              'Cache-Control': 'no-store',
+            })
+            res.end()
             return
           }
           // Node has already answered this header. The proxy library skips its
