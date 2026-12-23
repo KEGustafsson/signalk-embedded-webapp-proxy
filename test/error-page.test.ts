@@ -80,6 +80,7 @@ describe('sendError', () => {
       }
       expect(seen('start')).toBe(`http://other/pi${path}/`)
       expect(page('POST', path + rest).includes(' data-root')).toBe(rest === '/')
+      expect(seen('proof')).toMatch(/\/[0-9a-f]{12}$/)
       expect(seen('check').replace(/at=[0-9a-f]{12}/, 'at=key')).toBe(
         `http://other/pi${path}/__ewp-check__?at=key&#38;app=id-1`,
       )
@@ -187,6 +188,7 @@ describe('the script of the error page', () => {
             ['data-code', code],
             ['data-app', app],
             ['data-check', address],
+            ['data-proof', 'proof'],
             ['data-start', start],
           ]).get(name) ?? null,
         hasAttribute: (name: string) => (name === 'data-root' ? path !== null : opensItself),
@@ -209,7 +211,10 @@ describe('the script of the error page', () => {
         const read = (): Promise<unknown> =>
           typeof answer === 'number' || isElsewhere
             ? Promise.reject(new SyntaxError('not JSON'))
-            : Promise.resolve(answer ? { reason: answer } : { ready: true })
+            : Promise.resolve({
+                ...(answer ? { reason: answer.replace('other: ', '') } : { ready: true }),
+                proof: answer?.startsWith('other: ') ? undefined : 'proof',
+              })
         return {
           type: isElsewhere ? 'opaqueredirect' : 'basic',
           status,
@@ -340,14 +345,18 @@ describe('the script of the error page', () => {
   it('takes only the plugin at its word', async () => {
     // Another app is at the address now, or a web server in front answers.
     open('refused', 'id-1')
-    answers = [200, 404, 'redirect']
-    for (const text of ['Signal K does not answer.', 'Signal K does not answer.']) {
+    answers = [200, 404, 'other: ready', 'other: timeout']
+    while (answers.length > 0) {
       await tick()
-      expect(state.textContent).toBe(text)
+      expect(state.textContent).toBe('Signal K does not answer.')
     }
-    expect(reload).not.toHaveBeenCalled()
-    // Only the browser itself can open a login page elsewhere.
+    // It can be a login page, which only the browser itself can open. Or not.
+    answers = ['redirect', 'redirect']
     await tick()
+    expect(state.textContent).toContain('You may have to log in again.')
+    expect(reload).not.toHaveBeenCalled()
+    click()
+    await settle()
     expect(reload).toHaveBeenCalledTimes(1)
 
     // The user can always open a page that is there.

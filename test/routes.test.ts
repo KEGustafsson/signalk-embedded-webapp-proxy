@@ -192,7 +192,13 @@ describe('routes', () => {
       start({ name: 'Freeboard', url: '/@signalk/freeboard-sk/' })
       await expect(check(asked)).resolves.toMatchObject({ reason: 'changed' })
       // A page that does not know its app.
-      await expect(check(asked.replace(/app=\w+/, 'app='))).resolves.toEqual({ ready: true })
+      const proof = / data-proof="([^"]*)"/.exec(page)![1]!
+      await expect(check(asked.replace(/app=\w+/, 'app='))).resolves.toEqual({
+        ready: true,
+        proof,
+      })
+      // The app that gets a check instead cannot know the proof.
+      expect(asked).not.toContain(proof)
     })
 
     it('is found by its identity', async () => {
