@@ -631,9 +631,14 @@ describe('what is shown first', () => {
     await settle()
     expect(window.localStorage.getItem(name)).toBe('portainer id1 id1 alone')
 
+    // Nor does it answer to the event. The other tab would do the same.
     fireEvent(window, new Event('storage'))
     await settle()
-    expect(window.localStorage.getItem(name)).toBe('portainer id1 new-id1 alone')
+    expect(window.localStorage.getItem(name)).toBe('portainer id1 id1 alone')
+    serve(APPS.map((app) => ({ ...app, id: `newer-${app.id}` })))
+    fireEvent(document, new Event('visibilitychange'))
+    await settle()
+    expect(window.localStorage.getItem(name)).toBe('portainer id1 newer-id1 alone')
   })
 
   it('shows at once what was chosen in another tab', async () => {

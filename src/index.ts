@@ -1779,7 +1779,9 @@ module.exports = function (app: ServerAPIWithServer): Plugin {
         const at = appConfig.appPath || String(index)
         res.writeHead(302, {
           Location: `${PLUGIN_PATH_PREFIX}${PROXY_SUBPATH}/${at}/`,
-          'Set-Cookie': bindingCookie(req, at, appIdentity(appConfig)),
+          'Set-Cookie': placesOf(String(index), appConfig).map((place) =>
+            bindingCookie(req, place, appIdentity(appConfig)),
+          ),
           'Cache-Control': 'no-store',
         })
         res.end()
