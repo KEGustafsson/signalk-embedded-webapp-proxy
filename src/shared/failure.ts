@@ -27,7 +27,7 @@ export const FAILURE_TEXT: Record<FailureReason, FailureText> = {
     short: 'Not running',
     message: 'The device answered, but no app is running at this address.',
     advice: [
-      'Start the app. It opens here by itself as soon as it is ready.',
+      'Start the app.',
       'If it is already running, check the port number in the app’s address.',
     ],
   },

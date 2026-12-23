@@ -19,7 +19,7 @@ export function useApps(openApp: string | null): {
   /** The list is known, but the login to Signal K has expired since. */
   loginExpired: boolean
   /** Reads the list again. Resolves to why not if that is not possible right now. */
-  refresh: () => Promise<AppInfo[] | 'failed' | 'not-allowed'>
+  refresh: () => Promise<AppInfo[] | 'failed' | 'not-allowed' | 'outdated'>
 } {
   const [apps, setApps] = React.useState<AppInfo[]>([])
   const [state, setState] = React.useState<LoadState>('loading')
@@ -33,19 +33,19 @@ export function useApps(openApp: string | null): {
     const isOutdated = (): boolean => request !== latest.current || signal?.aborted === true
     try {
       const list = await fetchApps(signal)
-      if (isOutdated()) return list
+      if (isOutdated()) return 'outdated'
       // Keep the same list if nothing has changed, so that nothing is drawn again.
       setApps((known) => (JSON.stringify(known) === JSON.stringify(list) ? known : list))
       setState('ready')
       setLoginExpired(false)
       return list
     } catch (error) {
+      if (isOutdated()) return 'outdated'
       const problem = error instanceof NotAllowedError ? 'not-allowed' : 'failed'
-      if (!isOutdated()) {
-        // Once there is a list, keep it: the server may just be restarting.
-        setState((now) => (now === 'ready' ? now : problem))
-        setLoginExpired(problem === 'not-allowed')
-      }
+      // Once there is a list, keep it: the server may just be restarting.
+      setState((now) => (now === 'ready' ? now : problem))
+      // Only an answer with the list shows that the login is valid again.
+      if (problem === 'not-allowed') setLoginExpired(true)
       return problem
     }
   }, [])
@@ -79,16 +79,23 @@ export function useApps(openApp: string | null): {
  * The app at a place in the list, for as long as it stays the same app. If the
  * settings are changed so that the place leads somewhere else, or nowhere, the
  * app is `gone`. The new one must be opened by the user, not by itself.
+ * `meant` is the identity of the app at the start, if it is known.
  */
 export function useOpenApp(
   apps: AppInfo[],
   key: string | null,
+  isReady: boolean,
+  meant: string | null,
 ): { app: AppInfo | undefined; gone: AppInfo | null } {
-  const [opened, setOpened] = React.useState<AppInfo | null>(null)
+  const [opened, setOpened] = React.useState<AppInfo | null>(() =>
+    key !== null && meant !== null ? { index: -1, id: meant, name: 'The app', appPath: key } : null,
+  )
   const found = apps.find((app) => appKey(app) === key)
-  const isGone = opened !== null && appKey(opened) === key && found?.id !== opened.id
+  const isGone = isReady && opened !== null && appKey(opened) === key && found?.id !== opened.id
   React.useEffect(() => {
-    if (!isGone) setOpened(found ?? null)
-  }, [found, isGone])
+    if (isReady && !isGone) setOpened(found ?? null)
+  }, [found, isReady, isGone])
+  // Older versions of React show the list for a moment before it counts as ready.
+  if (!isReady) return { app: undefined, gone: null }
   return isGone ? { app: undefined, gone: opened } : { app: found, gone: null }
 }

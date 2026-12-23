@@ -15,24 +15,34 @@ import React from 'react'
  */
 
 const PARAM = 'app'
+/** Only in links: which app was meant, in case its name belongs to another one by now. */
+const MEANT = 'appId'
+
+function read(name: string): string | null {
+  const value = new URLSearchParams(window.location.search).get(name)
+  // Newer servers redirect to an address that ends with a slash. No value has one.
+  return value && value.replace(/\/$/, '')
+}
 
 export function readApp(): string | null {
-  const key = new URLSearchParams(window.location.search).get(PARAM)
-  // Newer servers redirect to an address that ends with a slash. No key has one.
-  return key && key.replace(/\/$/, '')
+  return read(PARAM)
 }
 
 /** The page address that shows an app, or the list of apps for null. */
-export function hrefFor(key: string | null): string {
+export function hrefFor(key: string | null, meant?: string): string {
   const params = new URLSearchParams(window.location.search)
   if (key === null) params.delete(PARAM)
   else params.set(PARAM, key)
+  if (meant === undefined) params.delete(MEANT)
+  else params.set(MEANT, meant)
   const query = params.toString()
   return `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
 }
 
 export interface Navigation {
   current: string | null
+  /** Identity of the app that a link to `current` was meant for, if it was opened by one. */
+  meant: string | null
   /** Show an app, or the list of apps for null. */
   open: (key: string | null) => void
   /** The same, but without adding a step for the Back button. */
@@ -41,6 +51,7 @@ export interface Navigation {
 
 export function useNavigation(): Navigation {
   const [current, setCurrent] = React.useState(readApp)
+  const [meant] = React.useState(() => read(MEANT))
 
   React.useEffect(() => {
     const update = (): void => setCurrent(readApp())
@@ -59,5 +70,10 @@ export function useNavigation(): Navigation {
     setCurrent(key)
   }, [])
 
-  return { current, open, replace }
+  React.useEffect(() => {
+    // Not for bookmarks: those are for the name.
+    if (meant !== null) replace(readApp())
+  }, [meant, replace])
+
+  return { current, meant, open, replace }
 }

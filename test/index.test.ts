@@ -1283,6 +1283,16 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(open(ids[1]!, '1').writeHead).toHaveBeenCalledWith(...leadsTo('1'))
       })
 
+      it('leads to no entry that is reached in another way than before', () => {
+        for (const change of [{ allowSelfSigned: true }, { rewritePaths: true }, { timeout: 5 }]) {
+          plugin.start({ apps: [{ ...apps[0], ...change }] }, jest.fn())
+          expect(open(ids[0]!, 'grafana').writeHead).toHaveBeenCalledWith(409, expect.anything())
+        }
+        // The name on screen does not matter.
+        plugin.start({ apps: [{ ...apps[0], name: 'Charts' }] }, jest.fn())
+        expect(open(ids[0]!, 'grafana').writeHead).toHaveBeenCalledWith(...leadsTo('grafana'))
+      })
+
       it('waits for the plugin', () => {
         void plugin.stop()
         expect(errorBody(open(ids[0]!, 'grafana'))).toMatchObject({ reason: 'not-started' })

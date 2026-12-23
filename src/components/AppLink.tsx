@@ -11,7 +11,8 @@ interface AppLinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
 export const AppLink: React.FC<AppLinkProps> = ({ app, onOpen, ...rest }) => (
   <a
     {...rest}
-    href={hrefFor(appKey(app))}
+    // The key of an app without a name of its own contains its identity.
+    href={hrefFor(appKey(app), app.appPath && app.id)}
     onClick={(event) => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return
       event.preventDefault()

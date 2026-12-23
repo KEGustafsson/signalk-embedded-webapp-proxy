@@ -605,11 +605,15 @@ function skipRepeats(log: (message: string) => void): (message: string) => void 
 }
 
 /**
- * Tells apps apart by where they lead. Index and path do not: after a change
- * of the settings, both can belong to another app.
+ * Tells apps apart by where they lead, and how. Index and path do not: after a
+ * change of the settings, both can belong to another app. With other settings,
+ * an app counts as another one, too. Pages and connections from before, for
+ * example with a certificate that is no longer trusted, then have to go.
  */
 function appIdentity(appConfig: AppConfig): string {
-  return createHash('sha256').update(buildTarget(appConfig)).digest('hex').slice(0, 12)
+  const { allowSelfSigned, rewritePaths, timeout } = appConfig
+  const identity = [buildTarget(appConfig), allowSelfSigned, rewritePaths, timeout].join(' ')
+  return createHash('sha256').update(identity).digest('hex').slice(0, 12)
 }
 
 /**
