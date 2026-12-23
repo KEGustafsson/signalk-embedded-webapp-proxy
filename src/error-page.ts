@@ -278,11 +278,12 @@ const NOT_CHECKED = ['unusable-page', 'unknown-app', 'changed']
 // itself can open. The user can open whatever answers: most apps have no page at
 // the address of the check, but that says nothing about their other pages. If a
 // server in between does not know what the page belongs to (next), the page first
-// says which app would be opened.
+// says which app would be opened. Only a click after the user could read that
+// counts, not the second half of a double click.
 const PAGE_SCRIPT = `
 (function(){
 var body=document.body,button=document.getElementById('retry'),state=document.getElementById('state');
-var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),proof=body.getAttribute('data-proof'),running=false,over=false,opening=false,asked,timer,late;
+var code=body.getAttribute('data-code'),app=body.getAttribute('data-app'),address=body.getAttribute('data-check'),proof=body.getAttribute('data-proof'),running=false,over=false,opening=false,asked,askedAt,timer,late;
 var opened=Date.now(),visit=performance.getEntriesByType('navigation')[0];
 var wait=visit&&visit.type!=='reload'?0:10000;
 var opensItself=body.hasAttribute('data-opens-itself'),start=body.getAttribute('data-start');
@@ -296,11 +297,13 @@ try{if(parent!==window)return !!parent.document.querySelector('.ewp-night')}catc
 return matchMedia('(prefers-color-scheme:dark)').matches}
 function paint(){body.classList.toggle('night',night())}
 paint();setInterval(paint,1000);
+function question(name){return'\\u201c'+name+'\\u201d is at this address now. Select the button again to open it.'}
+function ask(name){asked=name;if(state.textContent!==question(name)){askedAt=Date.now();say(question(name))}}
 function go(){opening=true;clearInterval(timer);say('Opening\\u2026');late=setTimeout(function(){if(!over)say('If nothing happens, go back or try again.')},20000);if(start)location.href=start;else location.reload()}
 function read(r){
 if(r.type==='opaqueredirect'||r.status===401||r.status===403)return{};
 return r.json().catch(function(){if(r.status<500)return{};throw 0})}
-function check(clicked){
+function check(clicked,seen){
 if(!address){go();return Promise.resolve()}
 var abort=new AbortController(),limit=setTimeout(function(){abort.abort()},15000),r;
 return fetch(address+(clicked?'&again':'')+'&time='+Date.now(),{method:clicked&&app&&code==='changed'?'POST':'GET',cache:'no-store',redirect:'manual',signal:abort.signal}).then(function(response){
@@ -312,17 +315,19 @@ if(ours&&(now==='changed'||app&&now==='unknown-app')){over=true;clearInterval(ti
 say('The settings of this app were changed. Open it again from the list of apps.')}
 else if(ours&&app&&now==='not-started'&&(clicked||now!==code))say('Signal K is still starting this plugin.');
 else if(login&&!(clicked&&r.headers.get('WWW-Authenticate')))say('Please log in to Signal K again.');
-else if(clicked&&answer.next&&answer.next!==asked){asked=answer.next;say('\\u201c'+asked+'\\u201d is at this address now. Select the button again to open it.')}
+else if(clicked&&answer.next&&answer.next!==seen)ask(answer.next);
 else if(clicked){if(now||r.status<500)go();else throw 0}
 else if(r.type==='opaqueredirect')say('You may have to log in again. Select \\u201cTry again\\u201d to go on.');
-else if(!ours){if(asked&&answer.next===asked)return;if(r.status<500)say('Select \\u201cTry again\\u201d to see whether the app is back.');else throw 0}
+else if(!ours){if(asked&&answer.next===asked)ask(asked);else if(r.status<500)say('Select \\u201cTry again\\u201d to see whether the app is back.');else throw 0}
 else if(now===code){wait=0;say('')}
 else if(!opensItself&&(!now||code==='not-started'))say('It is ready now.');
 else if(opensItself&&now!=='closed'&&Date.now()-opened>=wait)go();
 else say('')
 }).catch(function(){if(!over&&(clicked||!opening))say('Signal K does not answer.')}).then(function(){clearTimeout(limit)});
 }
-button.addEventListener('click',function(){clearTimeout(late);say('Opening\\u2026');check(true)});
+button.addEventListener('click',function(){
+var seen=asked&&state.textContent===question(asked)&&Date.now()-askedAt>=1000?asked:undefined;
+clearTimeout(late);say('Opening\\u2026');check(true,seen)});
 if(address&&${JSON.stringify(NOT_CHECKED)}.indexOf(code)<0)timer=setInterval(function(){
 if(running||document.hidden)return;
 running=true;check(false).then(function(){running=false})},5000);
