@@ -35,9 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Where one Signal K server shows another, update the outer one first. Error
   pages of the inner one ask regularly whether their app is back, and the outer
   one makes sure that no other app gets these requests.
-- Pages of an app that was opened from the panel and then replaced in the
-  settings no longer reach the app that has its address now. They name that app
-  and offer to open it.
+- When an app that was opened from the panel is replaced in the settings, its
+  pages that are still open no longer reach the new app, until that one is opened
+  in the same browser. Loaded again, they say which app is at their address now.
 - Embedded apps may show dialogs and start downloads. Before, buttons that ask
   for confirmation, such as "Delete", silently did nothing.
 - A device that does not accept the connection is given up on after
@@ -54,8 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bottom of every embedded app was hidden behind the footer of the admin
   UI.
 - With "Rewrite Absolute Paths", an app did not get back cookies that it had set
-  for a path above its own, for example for `/tools` when it is at
-  `/tools/notes/`.
+  for a part of its path, for example for `/tools` when it is at `/tools/notes/`.
 
 ### Documentation
 

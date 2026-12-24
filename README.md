@@ -146,7 +146,9 @@ GET /plugins/signalk-embedded-webapp-proxy/status
 
 `reason` is one of `refused`, `not-found`, `timeout`, `certificate`, `protocol`, `closed`, `no-page` or `unknown`. `id` is also part of the list of apps. It changes when the address of the app or the way it is reached is changed in the settings. `addressId`, in the list of apps, changes only with the address.
 
-Background requests to an app that cannot be reached get status 502 and JSON with the same `reason`. While the plugin is not running, all of these addresses answer with status 503.
+Background requests to an app that cannot be reached get status 502 and JSON with a `reason`, too. It is one of the same values and says why that request failed.
+
+While the plugin is not running, all addresses in this section answer with status 503.
 
 ## Application-specific setup notes
 
@@ -231,7 +233,7 @@ Webapps that are installed on the same SignalK server, such as Freeboard-SK, can
 - **Only proxy trusted internal applications.** The plugin performs no authentication of its own; any app reachable at the configured host:port will be forwarded to anyone with access to the SignalK UI.
 - **iframe same-origin access.** The embedded iframe uses `allow-same-origin` in its sandbox so that cookie and session-based authentication works in proxied apps (e.g. Portainer). This means proxied content runs at the SignalK admin origin and can read admin-origin cookies, `localStorage`, and `sessionStorage`. Only configure apps you fully trust. The sandbox also lets apps show dialogs and download files: without that, “Delete” buttons that ask first would do nothing, for example. It does not protect Signal K from an app.
 - **Content-Security-Policy is preserved, not stripped.** When `rewritePaths` is enabled, the proxy injects a small inline script into HTML responses. Rather than deleting the upstream app's `Content-Security-Policy` (which would also remove the app's own XSS containment), the proxy adds a per-response `nonce` to the policy's `script-src` and tags the injected script with the same nonce. A policy that already allows inline scripts via `'unsafe-inline'` is left untouched. Note: a CSP delivered via an in-page `<meta>` tag is not modified — if such an app fails to run with `rewritePaths`, configure it without `rewritePaths` (see below).
-- **Replacing an app by another one.** Give the new app a different **Proxy Path**. Cookies belong to the path, and browser tabs of the old app that are still open keep using it, so both would otherwise reach the new app. The plugin stops tabs of apps that were opened from the panel. If Signal K is used without https behind another web server, that has to pass on the host with its port for this, for example with `proxy_set_header Host $http_host;` in nginx.
+- **Replacing an app by another one.** Give the new app a different **Proxy Path**. Cookies belong to the path, and browser tabs of the old app that are still open keep using it, so both would otherwise reach the new app. The plugin stops tabs of apps that were opened from the panel, until you open the new app in the same browser. If Signal K is used without https behind another web server, that has to pass on the host with its port for this, for example with `proxy_set_header Host $http_host;` in nginx.
 - **Stable numeric indices.** If one app entry fails validation, the remaining apps keep their original positional index (`/proxy/2/` stays `/proxy/2/` even if the app at index 1 was rejected) rather than silently shifting. If you change the order of the apps, a number leads to another app. In a browser that has opened both, the plugin asks once before it opens that app by its number, and refuses all other requests to that number until then. For URLs that must survive config edits, prefer a custom **Proxy Path** (`appPath`) over the numeric index.
 - **Port is optional.** If omitted from the URL, the port defaults to `80` for `http` and `443` for `https`. An invalid host causes the app entry to be skipped and logged via `app.error`.
 - **Cloud metadata endpoints are blocked.** The following hosts (and case/dot variants) are rejected at config-validation time to prevent SSRF against cloud instance metadata APIs:
@@ -266,13 +268,13 @@ This plugin serves an app at a sub-path it doesn't natively know about (`/plugin
 
 ### An app is not ready
 
-The list of apps says why, and so does the page that opens in place of the app. The exact error is in the server log.
+The list of apps says why. If you open the app anyway, a page in its place explains the problem, and the exact error is in the server log. Only _Page not found_ is different: the app itself answers then, so you see its own page, and nothing is logged.
 
 | State | What it means | What to do |
 | --- | --- | --- |
 | Not running | The device answered, but no app is running at this address. | Start the app. If it is running, check the port number in its URL. With Docker, the port has to be published, e.g. `-p 9443:9443`. |
 | Address not found | There is no device with this name on the network. | Check the spelling, or use the IP address instead of the name. |
-| Not answering | The device did not answer. | Check that it is switched on and connected to the network, that it still has this address, and that no firewall blocks the port. |
+| Not answering | The device did not answer in time. | Check that it is switched on and connected to the network, that it still has this address, and that no firewall blocks the port. |
 | Certificate not trusted | The certificate cannot be verified. This is normal for apps on your own network. | If this is your own app, turn on **Allow Self-Signed Certificates**. |
 | Address needs http:// | The URL starts with `https://`, but the app does not use a secure connection. | Change `https://` to `http://`. |
 | Connection dropped | The app closed the connection without answering. | If the app has just been started, wait a moment. If it needs a secure connection, change `http://` to `https://`. |
