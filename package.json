@@ -1,6 +1,6 @@
 {
   "name": "signalk-embedded-webapp-proxy",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Signal K embedded webapp plugin — Run any local web application as an embedded Webapp",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -9,6 +9,7 @@
     "displayName": "Embedded Webapp Proxy",
     "screenshots": [
       "./doc/webui.jpg",
+      "./doc/app.jpg",
       "./doc/config.jpg"
     ]
   },

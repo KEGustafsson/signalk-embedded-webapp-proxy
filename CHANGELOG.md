@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
 ### Added
 
 - A list of apps with one-tap access that shows whether each app is ready
@@ -33,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Where one Signal K server shows another, update the outer one first. Error
   pages of the inner one ask regularly whether their app is back, and the outer
   one makes sure that no other app gets these requests.
+- Pages of an app that was opened from the panel and then replaced in the
+  settings no longer reach the app that has its address now. They name that app
+  and offer to open it.
 - Embedded apps may show dialogs and start downloads. Before, buttons that ask
   for confirmation, such as "Delete", silently did nothing.
 - A device that does not accept the connection is given up on after
@@ -48,6 +53,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an older React version, for example Signal K 2.13.
 - The bottom of every embedded app was hidden behind the footer of the admin
   UI.
+- With "Rewrite Absolute Paths", an app did not get back cookies that it had set
+  for a path above its own, for example for `/tools` when it is at
+  `/tools/notes/`.
+
+### Documentation
+
+- New screenshots of the list of apps and of an open app.
+- README names the menus of current Signal K versions next to those of older
+  ones, explains what to do about each state that an app can have, and shows how
+  to add webapps of the same server.
 
 ## [0.7.1] - 2026-08-07
 
@@ -186,7 +201,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release: embed any local web application as a Signal K webapp via
   a reverse proxy.
 
-[Unreleased]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KEGustafsson/signalk-embedded-webapp-proxy/compare/v0.4.1...v0.5.0
