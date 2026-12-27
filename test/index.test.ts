@@ -4022,6 +4022,104 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(opened[0]).toBe('/plugins/signalk-embedded-webapp-proxy/proxy/0/api/auth')
     })
 
+    describe('client script in Grafana with a path of its own', () => {
+      const AT = '/plugins/signalk-embedded-webapp-proxy/proxy/0'
+      type Fetch = (url: string) => Promise<InstanceType<typeof globalThis.Response>>
+
+      /** Open a page, and get its fetch and pushState. Every request gets the same answer. */
+      async function openPage({ path = '/grafana/', isGrafana = true, answer = '' } = {}): Promise<{
+        fetch: Fetch
+        push: (url: string) => string
+      }> {
+        const scriptBody = await getScriptBody({ url: `http://localhost:3001${path}` })
+        let pushed = ''
+        // The script changes the class, which other tests use as well.
+        class PageResponse extends Response {}
+        const window: Record<string, unknown> = {
+          Response: PageResponse,
+          fetch: () => Promise.resolve(new PageResponse(answer)),
+          WebSocket: null,
+          MutationObserver: null,
+          history: {
+            pushState: (_state: unknown, _title: string, url: string) => (pushed = url),
+            replaceState() {},
+          },
+          location: { protocol: 'http:', host: 'h:3000' },
+        }
+        const XMLHttpRequest = { prototype: { open() {} } }
+        runInjectedScript(
+          { window, location: window.location, XMLHttpRequest, Location: { prototype: {} } },
+          scriptBody,
+        )
+        // Grafana sets this after the injected script has run.
+        if (isGrafana) window.grafanaBootData = {}
+        return {
+          fetch: window.fetch as Fetch,
+          push: (url) => {
+            ;(window.history as History).pushState(null, '', url)
+            return pushed
+          },
+        }
+      }
+
+      it.each([
+        ['a list', [{ url: '/grafana/d/a', folderUrl: '/grafana/dashboards/f/b' }]],
+        ['a stored dashboard', { meta: { url: '/grafana/d/a' } }],
+        ['a stored dashboard of newer versions', { access: { url: '/grafana/d/a' } }],
+        ['a folder', { url: '/grafana/dashboards/f/b', parents: [{ url: '/grafana/x' }] }],
+        ['the home page', { redirectUri: '/grafana/d/a' }],
+        ['a login', { redirectUrl: '/grafana/' }],
+      ])(
+        'gives the addresses in the answer with %s the prefix of the proxy',
+        async (_name, sent) => {
+          const { fetch } = await openPage({ answer: JSON.stringify(sent) })
+          const expected = JSON.stringify(sent).replaceAll('"/grafana/', `"${AT}/`)
+
+          expect(await (await fetch('api/x')).text()).toBe(expected)
+          expect(await (await fetch('api/x')).json()).toEqual(JSON.parse(expected))
+        },
+      )
+
+      it('leaves the contents of a dashboard as they are stored', async () => {
+        const contents = { links: [{ url: '/grafana/d/b' }], meta: { url: '/grafana/d/b' } }
+        const sent = {
+          dashboard: contents,
+          spec: contents,
+          meta: { slug: '/grafana/x' },
+          url: '/d',
+        }
+        const { fetch } = await openPage({ answer: JSON.stringify(sent) })
+
+        expect(await (await fetch('api/x')).json()).toEqual(sent)
+      })
+
+      it.each([
+        ['no JSON', { answer: 'see "/grafana/d/a"' }],
+        ['an answer of another app', { answer: '{"url":"/grafana/d/a"}', isGrafana: false }],
+      ])('leaves %s as it is', async (_name, page) => {
+        const { fetch } = await openPage(page)
+        expect(await (await fetch('api/x')).text()).toBe(page.answer)
+      })
+
+      it.each([
+        ['/grafana/', '/grafana/d/a/b?c=1', '/d/a/b?c=1'],
+        ['/grafana/', '/grafana/dashboards', '/dashboards'],
+        ['/grafana/', '/grafana/img/a.png', '/grafana/img/a.png'],
+        ['/grafana/', '/d/a', '/d/a'],
+        // Here, the first part can also be a page of Grafana.
+        ['/dashboards/', '/dashboards/f/b', '/dashboards/f/b'],
+        ['/dashboards/', '/dashboards/d/a', '/d/a'],
+      ])('with the path %s, takes a link to %s for %s', async (path, link, expected) => {
+        const { push } = await openPage({ path })
+        expect(push(AT + link)).toBe(AT + expected)
+      })
+
+      it('does not change such links in other apps', async () => {
+        const { push } = await openPage({ isGrafana: false })
+        expect(push(`${AT}/grafana/d/a`)).toBe(`${AT}/grafana/d/a`)
+      })
+    })
+
     it('client script rewrites history.pushState and location.assign URLs', async () => {
       const scriptBody = await getScriptBody()
       const pushed: string[] = []
@@ -4333,6 +4431,36 @@ describe('pure helpers (direct unit tests)', () => {
     it('leaves bodies without the token untouched', () => {
       const html = '<html><body>no bootstrap here /grafana stays</body></html>'
       expect(H.rewriteEmbeddedBasePath(html, PREFIX, '/grafana')).toBe(html)
+    })
+
+    it('gives the addresses in the data of Grafana the same prefix', () => {
+      // Grafana removes appSubUrl from them, and puts it in front of the rest.
+      const out = H.rewriteEmbeddedBasePath(
+        JSON.stringify({
+          navTree: [{ url: '/grafana/dashboards', children: [{ url: '/grafana?a=1' }] }],
+          settings: { appSubUrl: '/grafana', appUrl: 'http://boat/grafana/' },
+          others: [{ url: '/grafana2/x' }, { url: '/d/x' }, { title: '/grafana/x' }],
+        }),
+        PREFIX,
+        '/grafana/',
+      )
+      expect(JSON.parse(out)).toEqual({
+        navTree: [{ url: `${PREFIX}/dashboards`, children: [{ url: `${PREFIX}?a=1` }] }],
+        settings: { appSubUrl: PREFIX, appUrl: 'http://boat/grafana/' },
+        others: [{ url: '/grafana2/x' }, { url: '/d/x' }, { title: '/grafana/x' }],
+      })
+    })
+
+    it.each([
+      ['of other apps', '{"url":"/tools/a"}', '/tools', '{"url":"/tools/a"}'],
+      [
+        'of Grafana without a path of its own',
+        '{"appSubUrl":"","url":"/d/a"}',
+        '/',
+        `{"appSubUrl":"${PREFIX}","url":"/d/a"}`,
+      ],
+    ])('leaves the addresses in the data %s untouched', (_name, html, base, expected) => {
+      expect(H.rewriteEmbeddedBasePath(html, PREFIX, base)).toBe(expected)
     })
   })
 
