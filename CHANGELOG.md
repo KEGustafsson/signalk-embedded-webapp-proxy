@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-24
+## [0.8.0] - 2026-12-27
 
 ### Added
 
@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stored dashboards of Grafana, and links between them, ended in "Page not
+  found" when Grafana has a path of its own, such as `/grafana/`. This was so
+  since 0.6.0.
 - The panel failed with "Something went wrong" on servers whose admin UI uses
   an older React version, for example Signal K 2.13.
 - The bottom of every embedded app was hidden behind the footer of the admin
@@ -62,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README names the menus of current Signal K versions next to those of older
   ones, explains what to do about each state that an app can have, and shows how
   to add webapps of the same server.
+- The example for Grafana has the two settings that were missing: permission to
+  show it in other pages, and the one for a path of its own.
 
 ## [0.7.1] - 2026-08-07
 

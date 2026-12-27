@@ -404,6 +404,28 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/**
+ * Find the data that Grafana puts into its page: `grafanaBootData = {...}`. The
+ * parts of this object are JSON, so only braces outside of strings count. This is
+ * no regular expression, because those fail on strings of several megabytes.
+ */
+function findGrafanaData(html: string): { start: number; end: number } | null {
+  const start = html.search(/\bgrafanaBootData\s*=\s*\{/)
+  if (start < 0) return null
+  let depth = 0
+  let isInString = false
+  for (let i = html.indexOf('{', start); i < html.length; i++) {
+    const char = html[i]
+    if (isInString) {
+      if (char === '\\') i++
+      else if (char === '"') isInString = false
+    } else if (char === '"') isInString = true
+    else if (char === '{') depth++
+    else if (char === '}' && --depth === 0) return { start, end: i + 1 }
+  }
+  return null
+}
+
 // Rewrite a SPA's embedded base-path config so the app's own absolute
 // navigations land on the proxy URL space.
 //
@@ -421,7 +443,11 @@ function escapeRegExp(s: string): string {
 // proxy prefix, so `appSubUrl + "/"` resolves to the proxied URL natively —
 // exactly as if the app had been deployed with the proxy path as its base.
 // We rewrite the well-known token Grafana emits. Other apps that don't emit it
-// are unaffected (the replace simply matches nothing).
+// are unaffected.
+//
+// Grafana also puts its base path in front of the addresses in this data, such
+// as those of its menu. It removes appSubUrl from them before it uses them, so
+// they need the same prefix. The injected script does this for later answers.
 function rewriteEmbeddedBasePath(
   html: string,
   proxyPathPrefix: string,
@@ -430,8 +456,17 @@ function rewriteEmbeddedBasePath(
   const base = appBasePath === '/' ? '' : appBasePath.replace(/\/$/, '')
   // Grafana bootstrap: `"appSubUrl":"<base>"` (base is "" when served at root).
   // Match optional whitespace around the colon as JSON serialisers may add it.
-  const re = new RegExp(`("appSubUrl"\\s*:\\s*")${escapeRegExp(base)}(")`, 'g')
-  return html.replace(re, `$1${proxyPathPrefix}$2`)
+  const token = new RegExp(`("appSubUrl"\\s*:\\s*")${escapeRegExp(base)}(?=")`, 'g')
+  let out = html
+  const data = base ? findGrafanaData(html) : null
+  if (data) {
+    const addresses = new RegExp(`("\\w*[uU]rl"\\s*:\\s*")${escapeRegExp(base)}(?=["/?])`, 'g')
+    out =
+      html.slice(0, data.start) +
+      html.slice(data.start, data.end).replace(addresses, `$1${proxyPathPrefix}`) +
+      html.slice(data.end)
+  }
+  return out.replace(token, `$1${proxyPathPrefix}`)
 }
 
 /**
@@ -949,16 +984,28 @@ function buildRewriteScript(proxyPathPrefix: string, appBasePath: string): strin
     'return s}' +
     // R: true for root-relative paths (/foo) but not protocol-relative (//host) or already-proxied
     "function R(s){return typeof s==='string'&&s.charAt(0)==='/'&&s.charAt(1)!=='/'&&s.indexOf(P)!==0}" +
+    // G: true in pages of Grafana that has a base path of its own. There, P has
+    // taken the place of that path (see rewriteEmbeddedBasePath).
+    'function G(){return !!(B&&window.grafanaBootData)}' +
+    // N: what the addresses of Grafana's own pages begin with.
+    'var N=/^\\/(a|admin|alerting|apis?|connections|d|d-solo|dashboards?|datasources|explore|' +
+    'goto|library-panels|org|playlists|plugins|profile|public|render)([\\/?#]|$)/;' +
+    // D: Grafana puts its base path in front of every link in a dashboard. A link
+    // that was written with that path has both then: "/proxy/0/grafana/d/...".
+    // If the base path is also the name of a page, such an address can be right:
+    // under "/d/", "/proxy/0/d/alerting/..." is the dashboard "alerting".
+    'function D(s){var r=s.slice((P+B).length);' +
+    'return G()&&s.indexOf(P+B+"/")===0&&N.test(r)&&!N.test(B)?P+r:s}' +
     // X: normalize a URL string (root-relative OR absolute same-origin) and apply
     // proxy prefix + T. Returns input unchanged if it's not something we rewrite.
     'function Y(s){if(typeof s!=="string")return s;' +
-    'if(s.indexOf(P)===0)return s;' +
+    'if(s.indexOf(P)===0)return D(s);' +
     'var p=null;' +
     'if(s.charAt(0)==="/"&&s.charAt(1)!=="/")p=s;' +
     'else{var mm=s.match(/^https?:\\/\\/([^\\/?#]+)(.*)$/);' +
     'if(mm&&mm[1]===location.host)p=mm[2]||"/"}' +
     'if(p===null)return s;' +
-    'if(p.indexOf(P)===0)return s;' +
+    'if(p.indexOf(P)===0)return s.slice(0,s.length-p.length)+D(p);' +
     'return P+T(p)}' +
     // --- fetch ---
     'var F=window.fetch;' +
@@ -966,6 +1013,28 @@ function buildRewriteScript(proxyPathPrefix: string, appBasePath: string): strin
     'var nu=Y(u);if(nu!==u){var a=[nu];for(var i=1;i<arguments.length;i++)a.push(arguments[i]);' +
     'return F.apply(this,a)}' +
     'return F.apply(this,arguments)};' +
+    // --- Answers of Grafana ---
+    // Grafana's server puts its base path in front of the addresses that it sends,
+    // for example of a stored dashboard. They get the prefix that the page has as
+    // its base path.
+    // O: true for the answers of this Grafana in which the server names its own pages.
+    // Its page has a <base>, which is right through several servers, too.
+    'function O(r){var u=String(r.url),g=document.baseURI;return G()&&u.indexOf(g)===0&&' +
+    '/^(login|api\\/(alerts|dashboards|folders|playlists|search)|apis\\/dashboard\\.grafana\\.app)' +
+    '([\\/?]|$)/.test(u.slice(g.length))}' +
+    // V: change the addresses, and count them. Only those that the server has
+    // written itself: the contents of a dashboard would be saved with the changes.
+    'function V(o){var n=0;for(var k in o){var v=o[k];' +
+    'if(typeof v==="string"){' +
+    'if(/ur[li]$/i.test(k)&&(v===B||v.indexOf(B+"/")===0)){o[k]=P+v.slice(B.length);n++}}' +
+    'else if(v&&typeof v==="object"&&(Array.isArray(o)||/^(meta|access|parents)$/.test(k)))n+=V(v)}' +
+    'return n}' +
+    'if(B&&window.Response){var RP=window.Response.prototype,RT=RP.text,RJ=RP.json;' +
+    'RP.text=function(){var q=RT.call(this);return O(this)?q.then(function(s){' +
+    "if(s.indexOf('\"'+B)<0)return s;" +
+    'try{var o=JSON.parse(s);return V(o)?JSON.stringify(o):s}catch(e){return s}}):q};' +
+    'RP.json=function(){var q=RJ.call(this);' +
+    'return O(this)?q.then(function(o){V(o);return o}):q}}' +
     // --- XMLHttpRequest ---
     'var X=XMLHttpRequest.prototype.open;' +
     'XMLHttpRequest.prototype.open=function(){' +

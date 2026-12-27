@@ -4022,6 +4022,138 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       expect(opened[0]).toBe('/plugins/signalk-embedded-webapp-proxy/proxy/0/api/auth')
     })
 
+    describe('client script in Grafana with a path of its own', () => {
+      const AT = '/plugins/signalk-embedded-webapp-proxy/proxy/0'
+      type Fetch = (url: string) => Promise<InstanceType<typeof globalThis.Response>>
+
+      /** Open a page, and get its fetch and pushState. All requests get the same answer. */
+      async function openPage({
+        path = '/grafana/',
+        isGrafana = true,
+        answer = '',
+        base = `http://h:3000${AT}/`,
+      } = {}): Promise<{
+        fetch: Fetch
+        push: (url: string) => string
+      }> {
+        const scriptBody = await getScriptBody({ url: `http://localhost:3001${path}` })
+        let pushed = ''
+        // The script changes the class, which other tests use as well.
+        class PageResponse extends Response {}
+        const window: Record<string, unknown> = {
+          Response: PageResponse,
+          fetch: (url: string) => {
+            const response = new PageResponse(answer)
+            Object.defineProperty(response, 'url', { value: new URL(url, base).href })
+            return Promise.resolve(response)
+          },
+          WebSocket: null,
+          MutationObserver: null,
+          history: {
+            pushState: (_state: unknown, _title: string, url: string) => (pushed = url),
+            replaceState() {},
+          },
+          location: { protocol: 'http:', host: 'h:3000', origin: 'http://h:3000' },
+        }
+        const XMLHttpRequest = { prototype: { open() {} } }
+        const sandbox = { window, location: window.location, document: { baseURI: base } }
+        runInjectedScript({ ...sandbox, XMLHttpRequest, Location: { prototype: {} } }, scriptBody)
+        // Grafana sets this after the injected script has run.
+        if (isGrafana) window.grafanaBootData = {}
+        return {
+          fetch: window.fetch as Fetch,
+          push: (url) => {
+            ;(window.history as History).pushState(null, '', url)
+            return pushed
+          },
+        }
+      }
+
+      it.each([
+        ['/api/search?query=', [{ url: '/grafana/d/a', folderUrl: '/grafana/dashboards/f/b' }]],
+        ['/api/dashboards/uid/a', { meta: { url: '/grafana/d/a' } }],
+        ['/api/dashboards/home', { redirectUri: '/grafana/d/a' }],
+        ['/apis/dashboard.grafana.app/v2/x/dashboards/a/dto', { access: { url: '/grafana/d/a' } }],
+        ['/api/folders/b', { url: '/grafana/dashboards/f/b', parents: [{ url: '/grafana/x' }] }],
+        ['/grafana/api/playlists/1/dashboards', [{ url: '/grafana/d/a' }]],
+        ['/login', { redirectUrl: '/grafana/' }],
+      ])('gives the addresses in the answer of %s the prefix of the proxy', async (url, sent) => {
+        const { fetch } = await openPage({ answer: JSON.stringify(sent) })
+        const expected = JSON.stringify(sent).replaceAll('"/grafana/', `"${AT}/`)
+
+        expect(await (await fetch(url)).text()).toBe(expected)
+        expect(await (await fetch(url)).json()).toEqual(JSON.parse(expected))
+      })
+
+      it('does the same when another server shows the page', async () => {
+        const outer = `http://h:3000/plugins/signalk-embedded-webapp-proxy/proxy/3${AT}/`
+        const { fetch } = await openPage({ answer: '[{"url":"/grafana/d/a"}]', base: outer })
+        expect(await (await fetch('api/search')).json()).toEqual([{ url: `${AT}/d/a` }])
+      })
+
+      it('leaves the contents of a dashboard as they are stored', async () => {
+        const contents = { links: [{ url: '/grafana/d/b' }], meta: { url: '/grafana/d/b' } }
+        const sent = {
+          dashboard: contents,
+          spec: contents,
+          meta: { slug: '/grafana/x' },
+          url: '/d',
+        }
+        const { fetch } = await openPage({ answer: JSON.stringify(sent) })
+
+        expect(await (await fetch('/api/dashboards/uid/a')).json()).toEqual(sent)
+      })
+
+      it('reads an answer only once, so that all other values stay exactly the same', async () => {
+        const answer = '{"meta":{"url":"/grafana/d/a"},"dashboard":{"values":[-0,1e999]}}'
+        const { fetch } = await openPage({ answer })
+        const read = (await (await fetch('/api/dashboards/uid/a')).json()) as unknown
+
+        expect(read).toEqual({ meta: { url: `${AT}/d/a` }, dashboard: { values: [-0, Infinity] } })
+      })
+
+      it.each([
+        ['data', '/api/ds/query', '{"url":"/grafana/d/a"}'],
+        ['data of a plugin', '/api/plugins/a/resources/search', '{"url":"/grafana/d/a"}'],
+        ['an answer of another server', `http://b${AT}/api/search`, '{"url":"/grafana/d/a"}'],
+        ['an answer without addresses', '/api/search', '[ {"title": "/grafana/d/a"} ]'],
+        ['an answer that is no JSON', '/api/search', 'see "/grafana/d/a"'],
+      ])('leaves %s as it is', async (_name, url, answer) => {
+        const { fetch } = await openPage({ answer })
+        expect(await (await fetch(url)).text()).toBe(answer)
+      })
+
+      it.each([
+        ['/grafana/', '/grafana/d/a/b?c=1', '/d/a/b?c=1'],
+        ['/grafana/', '/grafana/dashboards', '/dashboards'],
+        ['/grafana/', '/grafana/img/a.png', '/grafana/img/a.png'],
+        ['/grafana/', '/d/a', '/d/a'],
+        ['/tools/grafana/', '/tools/grafana/d/a', '/d/a'],
+        ['/grafana/', '/d/grafana/d/a', '/d/grafana/d/a'],
+        // Here, the first part is also a page of Grafana.
+        ['/d/', '/d/alerting/a', '/d/alerting/a'],
+        ['/api/', '/api/dashboards/uid/a', '/api/dashboards/uid/a'],
+        ['/dashboards/', '/dashboards/f/b', '/dashboards/f/b'],
+      ])('with the path %s, takes a link to %s for %s', async (path, link, expected) => {
+        const { push } = await openPage({ path })
+        expect(push(AT + link)).toBe(AT + expected)
+      })
+
+      it('does the same with links that name the server', async () => {
+        const { push } = await openPage()
+        expect(push(`https://h:3000${AT}/grafana/d/a`)).toBe(`https://h:3000${AT}/d/a`)
+        expect(push(`http://h:3000${AT}/d/a`)).toBe(`http://h:3000${AT}/d/a`)
+        expect(push(`http://b${AT}/grafana/d/a`)).toBe(`http://b${AT}/grafana/d/a`)
+      })
+
+      it('changes nothing of this in other apps', async () => {
+        const answer = '{"url":"/grafana/d/a"}'
+        const { fetch, push } = await openPage({ isGrafana: false, answer })
+        expect(push(`${AT}/grafana/d/a`)).toBe(`${AT}/grafana/d/a`)
+        expect(await (await fetch('/api/search')).text()).toBe(answer)
+      })
+    })
+
     it('client script rewrites history.pushState and location.assign URLs', async () => {
       const scriptBody = await getScriptBody()
       const pushed: string[] = []
@@ -4333,6 +4465,55 @@ describe('pure helpers (direct unit tests)', () => {
     it('leaves bodies without the token untouched', () => {
       const html = '<html><body>no bootstrap here /grafana stays</body></html>'
       expect(H.rewriteEmbeddedBasePath(html, PREFIX, '/grafana')).toBe(html)
+    })
+
+    it('gives the addresses in the data of Grafana the same prefix', () => {
+      // Grafana removes appSubUrl from them, and puts it in front of the rest.
+      const page = (path: string): string => {
+        const menu = [{ url: `${path}/dashboards`, children: [{ url: `${path}?a=1` }] }]
+        const settings = { appSubUrl: path, appUrl: 'http://boat/grafana/' }
+        const others = [{ url: '/grafana2/x' }, { url: '/d/x' }, { title: '/grafana/x' }]
+        return `window.grafanaBootData = {
+          user: ${JSON.stringify({ name: 'a "}" b', others })},
+          settings: ${JSON.stringify(settings)}, navTree: ${JSON.stringify(menu)}
+        };`
+      }
+      expect(H.rewriteEmbeddedBasePath(page('/grafana'), PREFIX, '/grafana/')).toBe(page(PREFIX))
+    })
+
+    it.each([
+      ['a very long text', 'x'.repeat(9_000_000)],
+      ['very many escapes', '\\n'.repeat(4_500_000)],
+    ])('copes with %s in the data of Grafana', (_name, text) => {
+      const page = (path: string): string =>
+        `grafanaBootData = {"text":"${text}","url":"${path}/a","appSubUrl":"${path}"};`
+      expect(H.rewriteEmbeddedBasePath(page('/grafana'), PREFIX, '/grafana') === page(PREFIX)).toBe(
+        true,
+      )
+    })
+
+    it('leaves the data of Grafana alone when it has no end', () => {
+      const html = 'grafanaBootData = {"text":"}","url":"/grafana/a"'
+      expect(H.rewriteEmbeddedBasePath(html, PREFIX, '/grafana')).toBe(html)
+    })
+
+    it('leaves everything else in a page of Grafana alone', () => {
+      const other = 'x={"url":"/grafana/a"};'
+      const page = (path: string): string =>
+        `<script>${other} grafanaBootData = {"appSubUrl":"${path}"}; ${other}</script>${other}`
+      expect(H.rewriteEmbeddedBasePath(page('/grafana'), PREFIX, '/grafana')).toBe(page(PREFIX))
+    })
+
+    it.each([
+      ['of other apps', '{"url":"/tools/a"}', '/tools', '{"url":"/tools/a"}'],
+      [
+        'of Grafana without a path of its own',
+        '{"appSubUrl":"","url":"/d/a"}',
+        '/',
+        `{"appSubUrl":"${PREFIX}","url":"/d/a"}`,
+      ],
+    ])('leaves the addresses in the data %s untouched', (_name, html, base, expected) => {
+      expect(H.rewriteEmbeddedBasePath(html, PREFIX, base)).toBe(expected)
     })
   })
 
