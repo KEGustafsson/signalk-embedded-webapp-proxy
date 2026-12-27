@@ -4027,7 +4027,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       type Fetch = (url: string) => Promise<InstanceType<typeof globalThis.Response>>
 
       /** Open a page, and get its fetch and pushState. All requests get the same answer. */
-      async function openPage({ path = '/grafana/', isGrafana = true, answer = '' } = {}): Promise<{
+      async function openPage({
+        path = '/grafana/',
+        isGrafana = true,
+        answer = '',
+        base = `http://h:3000${AT}/`,
+      } = {}): Promise<{
         fetch: Fetch
         push: (url: string) => string
       }> {
@@ -4039,8 +4044,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           Response: PageResponse,
           fetch: (url: string) => {
             const response = new PageResponse(answer)
-            const address = url.startsWith('/') ? `http://h:3000${url}` : url
-            Object.defineProperty(response, 'url', { value: address })
+            Object.defineProperty(response, 'url', { value: new URL(url, base).href })
             return Promise.resolve(response)
           },
           WebSocket: null,
@@ -4052,10 +4056,8 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
           location: { protocol: 'http:', host: 'h:3000', origin: 'http://h:3000' },
         }
         const XMLHttpRequest = { prototype: { open() {} } }
-        runInjectedScript(
-          { window, location: window.location, XMLHttpRequest, Location: { prototype: {} } },
-          scriptBody,
-        )
+        const sandbox = { window, location: window.location, document: { baseURI: base } }
+        runInjectedScript({ ...sandbox, XMLHttpRequest, Location: { prototype: {} } }, scriptBody)
         // Grafana sets this after the injected script has run.
         if (isGrafana) window.grafanaBootData = {}
         return {
@@ -4081,6 +4083,12 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
         expect(await (await fetch(url)).text()).toBe(expected)
         expect(await (await fetch(url)).json()).toEqual(JSON.parse(expected))
+      })
+
+      it('does the same when another server shows the page', async () => {
+        const outer = `http://h:3000/plugins/signalk-embedded-webapp-proxy/proxy/3${AT}/`
+        const { fetch } = await openPage({ answer: '[{"url":"/grafana/d/a"}]', base: outer })
+        expect(await (await fetch('api/search')).json()).toEqual([{ url: `${AT}/d/a` }])
       })
 
       it('leaves the contents of a dashboard as they are stored', async () => {
@@ -4125,7 +4133,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
 
       it('does the same with links that name the server', async () => {
         const { push } = await openPage()
-        expect(push(`http://h:3000${AT}/grafana/d/a`)).toBe(`${AT}/d/a`)
+        expect(push(`https://h:3000${AT}/grafana/d/a`)).toBe(`https://h:3000${AT}/d/a`)
         expect(push(`http://h:3000${AT}/d/a`)).toBe(`http://h:3000${AT}/d/a`)
         expect(push(`http://b${AT}/grafana/d/a`)).toBe(`http://b${AT}/grafana/d/a`)
       })

@@ -1005,7 +1005,7 @@ function buildRewriteScript(proxyPathPrefix: string, appBasePath: string): strin
     'else{var mm=s.match(/^https?:\\/\\/([^\\/?#]+)(.*)$/);' +
     'if(mm&&mm[1]===location.host)p=mm[2]||"/"}' +
     'if(p===null)return s;' +
-    'if(p.indexOf(P)===0){var q=D(p);return q===p?s:q}' +
+    'if(p.indexOf(P)===0)return s.slice(0,s.length-p.length)+D(p);' +
     'return P+T(p)}' +
     // --- fetch ---
     'var F=window.fetch;' +
@@ -1018,7 +1018,8 @@ function buildRewriteScript(proxyPathPrefix: string, appBasePath: string): strin
     // for example of a stored dashboard. They get the prefix that the page has as
     // its base path.
     // O: true for the answers of this Grafana in which the server names its own pages.
-    'function O(r){var u=String(r.url),g=location.origin+P+"/";return G()&&u.indexOf(g)===0&&' +
+    // Its page has a <base>, which is right through several servers, too.
+    'function O(r){var u=String(r.url),g=document.baseURI;return G()&&u.indexOf(g)===0&&' +
     '/^(login|api\\/(alerts|dashboards|folders|playlists|search)|apis\\/dashboard\\.grafana\\.app)' +
     '([\\/?]|$)/.test(u.slice(g.length))}' +
     // V: change the addresses, and count them. Only those that the server has
