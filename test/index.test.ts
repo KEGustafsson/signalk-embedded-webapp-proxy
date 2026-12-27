@@ -4104,6 +4104,14 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         expect(await (await fetch('/api/dashboards/uid/a')).json()).toEqual(sent)
       })
 
+      it('reads an answer only once, so that all other values stay exactly the same', async () => {
+        const answer = '{"meta":{"url":"/grafana/d/a"},"dashboard":{"values":[-0,1e999]}}'
+        const { fetch } = await openPage({ answer })
+        const read = (await (await fetch('/api/dashboards/uid/a')).json()) as unknown
+
+        expect(read).toEqual({ meta: { url: `${AT}/d/a` }, dashboard: { values: [-0, Infinity] } })
+      })
+
       it.each([
         ['data', '/api/ds/query', '{"url":"/grafana/d/a"}'],
         ['data of a plugin', '/api/plugins/a/resources/search', '{"url":"/grafana/d/a"}'],

@@ -1033,7 +1033,8 @@ function buildRewriteScript(proxyPathPrefix: string, appBasePath: string): strin
     'RP.text=function(){var q=RT.call(this);return O(this)?q.then(function(s){' +
     "if(s.indexOf('\"'+B)<0)return s;" +
     'try{var o=JSON.parse(s);return V(o)?JSON.stringify(o):s}catch(e){return s}}):q};' +
-    'RP.json=function(){return O(this)?this.text().then(JSON.parse):RJ.call(this)}}' +
+    'RP.json=function(){var q=RJ.call(this);' +
+    'return O(this)?q.then(function(o){V(o);return o}):q}}' +
     // --- XMLHttpRequest ---
     'var X=XMLHttpRequest.prototype.open;' +
     'XMLHttpRequest.prototype.open=function(){' +
