@@ -4026,7 +4026,7 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       const AT = '/plugins/signalk-embedded-webapp-proxy/proxy/0'
       type Fetch = (url: string) => Promise<InstanceType<typeof globalThis.Response>>
 
-      /** Open a page, and get its fetch and pushState. Every request gets the same answer. */
+      /** Open a page, and get its fetch and pushState. All requests get the same answer. */
       async function openPage({ path = '/grafana/', isGrafana = true, answer = '' } = {}): Promise<{
         fetch: Fetch
         push: (url: string) => string
@@ -4037,7 +4037,11 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         class PageResponse extends Response {}
         const window: Record<string, unknown> = {
           Response: PageResponse,
-          fetch: () => Promise.resolve(new PageResponse(answer)),
+          fetch: (url: string) => {
+            const response = new PageResponse(answer)
+            Object.defineProperty(response, 'url', { value: `http://h:3000${url}` })
+            return Promise.resolve(response)
+          },
           WebSocket: null,
           MutationObserver: null,
           history: {
@@ -4063,22 +4067,20 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
       }
 
       it.each([
-        ['a list', [{ url: '/grafana/d/a', folderUrl: '/grafana/dashboards/f/b' }]],
-        ['a stored dashboard', { meta: { url: '/grafana/d/a' } }],
-        ['a stored dashboard of newer versions', { access: { url: '/grafana/d/a' } }],
-        ['a folder', { url: '/grafana/dashboards/f/b', parents: [{ url: '/grafana/x' }] }],
-        ['the home page', { redirectUri: '/grafana/d/a' }],
-        ['a login', { redirectUrl: '/grafana/' }],
-      ])(
-        'gives the addresses in the answer with %s the prefix of the proxy',
-        async (_name, sent) => {
-          const { fetch } = await openPage({ answer: JSON.stringify(sent) })
-          const expected = JSON.stringify(sent).replaceAll('"/grafana/', `"${AT}/`)
+        ['/api/search?query=', [{ url: '/grafana/d/a', folderUrl: '/grafana/dashboards/f/b' }]],
+        ['/api/dashboards/uid/a', { meta: { url: '/grafana/d/a' } }],
+        ['/api/dashboards/home', { redirectUri: '/grafana/d/a' }],
+        ['/apis/dashboard.grafana.app/v2/x/dashboards/a/dto', { access: { url: '/grafana/d/a' } }],
+        ['/api/folders/b', { url: '/grafana/dashboards/f/b', parents: [{ url: '/grafana/x' }] }],
+        ['/grafana/api/playlists/1/dashboards', [{ url: '/grafana/d/a' }]],
+        ['/login', { redirectUrl: '/grafana/' }],
+      ])('gives the addresses in the answer of %s the prefix of the proxy', async (url, sent) => {
+        const { fetch } = await openPage({ answer: JSON.stringify(sent) })
+        const expected = JSON.stringify(sent).replaceAll('"/grafana/', `"${AT}/`)
 
-          expect(await (await fetch('api/x')).text()).toBe(expected)
-          expect(await (await fetch('api/x')).json()).toEqual(JSON.parse(expected))
-        },
-      )
+        expect(await (await fetch(url)).text()).toBe(expected)
+        expect(await (await fetch(url)).json()).toEqual(JSON.parse(expected))
+      })
 
       it('leaves the contents of a dashboard as they are stored', async () => {
         const contents = { links: [{ url: '/grafana/d/b' }], meta: { url: '/grafana/d/b' } }
@@ -4090,15 +4092,17 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         }
         const { fetch } = await openPage({ answer: JSON.stringify(sent) })
 
-        expect(await (await fetch('api/x')).json()).toEqual(sent)
+        expect(await (await fetch('/api/dashboards/uid/a')).json()).toEqual(sent)
       })
 
       it.each([
-        ['no JSON', { answer: 'see "/grafana/d/a"' }],
-        ['an answer of another app', { answer: '{"url":"/grafana/d/a"}', isGrafana: false }],
-      ])('leaves %s as it is', async (_name, page) => {
-        const { fetch } = await openPage(page)
-        expect(await (await fetch('api/x')).text()).toBe(page.answer)
+        ['data', '/api/ds/query', '{"url":"/grafana/d/a"}'],
+        ['data of a plugin', '/api/plugins/a/resources/search', '{"url":"/grafana/d/a"}'],
+        ['an answer without addresses', '/api/search', '[ {"title": "/grafana/d/a"} ]'],
+        ['an answer that is no JSON', '/api/search', 'see "/grafana/d/a"'],
+      ])('leaves %s as it is', async (_name, url, answer) => {
+        const { fetch } = await openPage({ answer })
+        expect(await (await fetch(url)).text()).toBe(answer)
       })
 
       it.each([
@@ -4106,17 +4110,21 @@ describe('signalk-embedded-webapp-proxy plugin', () => {
         ['/grafana/', '/grafana/dashboards', '/dashboards'],
         ['/grafana/', '/grafana/img/a.png', '/grafana/img/a.png'],
         ['/grafana/', '/d/a', '/d/a'],
-        // Here, the first part can also be a page of Grafana.
+        ['/tools/grafana/', '/tools/grafana/d/a', '/d/a'],
+        // Here, the first part is also a page of Grafana.
+        ['/d/', '/d/alerting/a', '/d/alerting/a'],
+        ['/api/', '/api/dashboards/uid/a', '/api/dashboards/uid/a'],
         ['/dashboards/', '/dashboards/f/b', '/dashboards/f/b'],
-        ['/dashboards/', '/dashboards/d/a', '/d/a'],
       ])('with the path %s, takes a link to %s for %s', async (path, link, expected) => {
         const { push } = await openPage({ path })
         expect(push(AT + link)).toBe(AT + expected)
       })
 
-      it('does not change such links in other apps', async () => {
-        const { push } = await openPage({ isGrafana: false })
+      it('changes nothing of this in other apps', async () => {
+        const answer = '{"url":"/grafana/d/a"}'
+        const { fetch, push } = await openPage({ isGrafana: false, answer })
         expect(push(`${AT}/grafana/d/a`)).toBe(`${AT}/grafana/d/a`)
+        expect(await (await fetch('/api/search')).text()).toBe(answer)
       })
     })
 
@@ -4449,6 +4457,13 @@ describe('pure helpers (direct unit tests)', () => {
         settings: { appSubUrl: PREFIX, appUrl: 'http://boat/grafana/' },
         others: [{ url: '/grafana2/x' }, { url: '/d/x' }, { title: '/grafana/x' }],
       })
+    })
+
+    it('leaves other scripts of a page of Grafana alone', () => {
+      const other = '<script>x={"url":"/grafana/a"}</script>'
+      const page = (path: string): string =>
+        `${other}<script>b={"url":"${path}/a","appSubUrl":"${path}"}</script>${other}`
+      expect(H.rewriteEmbeddedBasePath(page('/grafana'), PREFIX, '/grafana')).toBe(page(PREFIX))
     })
 
     it.each([

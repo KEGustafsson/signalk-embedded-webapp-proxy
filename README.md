@@ -177,7 +177,9 @@ docker run -d \
 
 `GF_SERVER_SERVE_FROM_SUB_PATH` is needed for a `root_url` with a path, such as `/grafana/` here. The application URL in the plugin configuration has to end with the same path.
 
-> **Note:** `GF_SERVER_ROOT_URL` only affects how Grafana constructs outgoing links (share URLs, email notifications, OAuth redirects). It does not change how Grafana serves its assets or API — the proxy handles that via path rewriting. If you don't need correct share links or OAuth callbacks, you can omit `ROOT_URL` entirely and simply enable `rewritePaths`.
+`GF_SECURITY_ALLOW_EMBEDDING` also lets other web pages show Grafana in a frame, so keep its port away from the internet. If nobody opens Grafana directly, `-p 127.0.0.1:3001:3000` limits it to the SignalK host.
+
+> **Note:** `GF_SERVER_ROOT_URL` only affects how Grafana constructs outgoing links (share URLs, email notifications, OAuth redirects). It does not change how Grafana serves its assets or API — the proxy handles that via path rewriting. If you don't need correct share links or OAuth callbacks, you can omit both `GF_SERVER_` settings. The application URL is then `http://127.0.0.1:3001/`, without a path, and `rewritePaths` stays enabled.
 
 Plugin configuration example:
 
