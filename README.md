@@ -166,7 +166,7 @@ If you want Grafana-generated links to point to the proxied path, set `GF_SERVER
 
 ```bash
 docker run -d \
-  -p 3001:3000 \
+  -p 127.0.0.1:3001:3000 \
   --name grafana \
   --restart=always \
   -e GF_SECURITY_ALLOW_EMBEDDING=true \
@@ -177,7 +177,7 @@ docker run -d \
 
 `GF_SERVER_SERVE_FROM_SUB_PATH` is needed for a `root_url` with a path, such as `/grafana/` here. The application URL in the plugin configuration has to end with the same path.
 
-`GF_SECURITY_ALLOW_EMBEDDING` also lets other web pages show Grafana in a frame, so keep its port away from the internet. If nobody opens Grafana directly, `-p 127.0.0.1:3001:3000` limits it to the SignalK host.
+With `127.0.0.1` in front of the port, only the SignalK host reaches Grafana directly. To open Grafana from other devices without SignalK, too, use `-p 3001:3000`. Because of `GF_SECURITY_ALLOW_EMBEDDING`, any web page can then show it in a frame to people who can reach this port.
 
 > **Note:** `GF_SERVER_ROOT_URL` only affects how Grafana constructs outgoing links (share URLs, email notifications, OAuth redirects). It does not change how Grafana serves its assets or API — the proxy handles that via path rewriting. If you don't need correct share links or OAuth callbacks, you can omit both `GF_SERVER_` settings. The application URL is then `http://127.0.0.1:3001/`, without a path, and `rewritePaths` stays enabled.
 
